@@ -34,9 +34,7 @@ import {
   interleave,
   filters,
   inPane,
-  type Settlement,
   keepUnreadActive,
-  isSettledAt,
   type Pane,
   type Preferences,
 } from "./inbox";
@@ -384,37 +382,29 @@ function useInbox() {
   }
   const muted = new Set(mutedIds);
   type Row = ReturnType<typeof rows>[number];
-  const settlementKey = key + ":settlement.v1";
-
-  const [changes, setChanges] = useState<Record<string, Settlement>>({});
-  const baseline = useMemo<Settlement>(
+  const activeKey = key + ":active.v2";
+  const [changes, setChanges] = useState<Record<string, ReadonlySet<string>>>({});
+  const baseline = useMemo(
     () =>
-      changes[settlementKey] ??
-      JSON.parse(localStorage.getItem(settlementKey) ?? "null") ?? {
-        start: String(Date.now() / 1000),
-        through: {},
-      },
-    [settlementKey, changes],
+      changes[activeKey] ?? new Set<string>(JSON.parse(localStorage.getItem(activeKey) ?? "[]")),
+    [activeKey, changes],
   );
   function isRead(row: Row | undefined) {
     return !!row && !row.messages.some((m) => reads.unread(row.channel.id, m.ts));
   }
-  const settlement = keepUnreadActive(baseline, all, isRead);
-  if (settlement !== baseline) setChanges({ ...changes, [settlementKey]: settlement });
+  const activeRows = keepUnreadActive(baseline, all, isRead);
+  if (activeRows !== baseline) setChanges({ ...changes, [activeKey]: activeRows });
   useEffect(() => {
-    if (snapshot) localStorage.setItem(settlementKey, JSON.stringify(settlement));
-  }, [settlementKey, settlement, !!snapshot]);
+    if (snapshot) localStorage.setItem(activeKey, JSON.stringify([...activeRows]));
+  }, [activeKey, activeRows, !!snapshot]);
   function isSettled(row: Row) {
-    return isSettledAt(settlement, row);
+    return !activeRows.has(row.id);
   }
   function changeSettlement(row: Row, settled: boolean) {
-    setChanges({
-      ...changes,
-      [settlementKey]: {
-        ...settlement,
-        through: { ...settlement.through, [row.id]: settled ? row.latest : "0" },
-      },
-    });
+    const next = new Set(activeRows);
+    if (settled) next.delete(row.id);
+    else next.add(row.id);
+    setChanges({ ...changes, [activeKey]: next });
   }
   function toggleMute(id: string) {
     persist(prefs, ids, muted.has(id) ? mutedIds.filter((x) => x !== id) : [...mutedIds, id]);

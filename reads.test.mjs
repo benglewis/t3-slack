@@ -77,3 +77,13 @@ test("only the first unread marker can advance and earlier messages can move it 
   assert.equal(markerAction("10.000001", "10"), undefined);
   assert.equal(markerAction("9.999999", "10"), "unread");
 });
+
+test("a thread read cursor excludes already-read replies while preserving manual unread", () => {
+  const messages = [
+    { ts: "10", last_read: "12" },
+    { ts: "12", thread_ts: "10" },
+    { ts: "13", thread_ts: "10" },
+  ];
+  assert.deepEqual([...plan({}, { messages }).unread.get("C")], ["10", "13"]);
+  assert.ok(plan({ 12: "unread" }, { messages }).unread.get("C").has("12"));
+});

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inPane, filters, keepUnreadActive, isSettledAt } from "./src/inbox.ts";
+import { inPane, filters, keepUnreadActive } from "./src/inbox.ts";
 
 const parent = { author: "a", mentions: [], unread: false };
 const reply = { author: "b", mentions: ["me"], unread: true };
@@ -216,17 +216,20 @@ test("outbox reconciles an early echo or confirmed timestamp only in its destina
   assert.equal(syncedSend({ ...send, client_msg_id: "two" }, channels), false);
 });
 
-test("initial read history settles once, unread stays active after reading and new activity reopens", () => {
-  const old = { id: "C:1", latest: "10.1" },
-    unread = { id: "D:D", latest: "11.1" };
-  const start = keepUnreadActive({ start: "12", through: {} }, [old, unread], (r) => r === old);
-  const restored = keepUnreadActive(JSON.parse(JSON.stringify(start)), [old, unread], () => true);
-  assert.ok(isSettledAt(restored, old));
-  assert.equal(isSettledAt(restored, unread), false);
-  assert.equal(isSettledAt(restored, { ...old, latest: "12.000001" }), false);
-  const settled = { ...restored, through: { [unread.id]: "15" } };
-  assert.ok(isSettledAt(settled, unread));
-  assert.equal(isSettledAt(settled, { ...unread, latest: "15.000001" }), false);
+test("only unread activity admits a row, and reading it keeps it active across reloads", () => {
+  const old = { id: "C:1", latest: "10" },
+    dm = { id: "D:D", latest: "11" };
+  const start = keepUnreadActive(new Set(), [old, dm], (r) => r === old);
+  assert.deepEqual([...start], [dm.id]);
+  const saved = new Set(JSON.parse(JSON.stringify([...start])));
+  const later = [{ ...old, latest: "100" }, dm];
+  assert.equal(
+    keepUnreadActive(saved, later, () => true),
+    saved,
+  );
+  saved.delete(dm.id);
+  assert.deepEqual([...keepUnreadActive(saved, later, () => true)], []);
+  assert.deepEqual([...keepUnreadActive(saved, later, (r) => r.id !== dm.id)], [dm.id]);
 });
 test("a file share replaces its optimistic preview by Slack file id", () => {
   assert.ok(

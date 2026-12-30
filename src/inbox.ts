@@ -20,23 +20,17 @@ export interface Conversation {
   messages: readonly Activity[];
 }
 
-export type Settlement = { start: string; through: Record<string, string> };
-type RowActivity = { id: string; latest: string };
-export function keepUnreadActive<T extends RowActivity>(
-  baseline: Settlement,
+export function keepUnreadActive<T extends { id: string }>(
+  baseline: ReadonlySet<string>,
   rows: readonly T[],
   isRead: (row: T) => boolean,
 ) {
-  let through = baseline.through;
+  let added: Set<string> | undefined;
   for (const row of rows) {
-    if (!isSettledAt(baseline, row) || isRead(row)) continue;
-    if (through === baseline.through) through = { ...through };
-    through[row.id] = "0";
+    if (baseline.has(row.id) || isRead(row)) continue;
+    (added ??= new Set(baseline)).add(row.id);
   }
-  return through === baseline.through ? baseline : { ...baseline, through };
-}
-export function isSettledAt(state: Settlement, row: RowActivity) {
-  return Number(state.through[row.id] ?? state.start) >= Number(row.latest);
+  return added ?? baseline;
 }
 
 export function inPane(

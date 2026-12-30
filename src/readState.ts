@@ -1,4 +1,10 @@
-type Message = { subtype?: string; ts: string; user?: string; thread_ts?: string };
+type Message = {
+  last_read?: string;
+  subtype?: string;
+  ts: string;
+  user?: string;
+  thread_ts?: string;
+};
 export type Snapshot = {
   team: string;
   viewer: string;
@@ -43,13 +49,16 @@ export function readPlan(snapshot: Snapshot | null, marks: Marks) {
     const group = (message: Message) => message.thread_ts ?? message.ts;
     const known = Number(last_read) > 0;
     const unseen = new Set<string>();
+    const threadReads = new Map<string, string>();
+    for (const m of messages) if (m.last_read) threadReads.set(m.ts, m.last_read);
     const candidates = messages.filter(
-      ({ user, ts, subtype }) =>
+      ({ user, ts, subtype, thread_ts }) =>
         marks[id]?.[ts] === "unread" ||
         (known &&
           !subtype?.endsWith("_unread_ignore") &&
           user !== snapshot?.viewer &&
-          after(ts, last_read)),
+          after(ts, last_read) &&
+          (!thread_ts || ts === thread_ts || after(ts, threadReads.get(thread_ts) ?? "0"))),
     );
     for (const message of candidates) {
       if (marks[id]?.[message.ts] !== "seen") {
