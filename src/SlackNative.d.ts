@@ -15,6 +15,7 @@ export const Editor: ComponentType<{
   send: () => void;
 }>;
 export const History: ComponentType<{
+  match?: string;
   messages: SlackMessage[];
   unread: (ts: string) => boolean;
   renderRow: (m: SlackMessage) => ReactNode;
@@ -26,6 +27,16 @@ export const TimelineRowTimestamp: ComponentType<{
   timestampFormat: string;
   alwaysVisible: boolean;
 }>;
-export function useNavigation(): {
-  subscribe: (type: "onBeforeNavigate", fn: () => void) => () => void;
+export function useNavigation(account: string): {
+  selected: string;
+  match?: { id: string; ts?: string };
+  select: (id: string, ts?: string) => void;
 };
+export const Picker: ComponentType<{
+  label: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}>;
+export function activityTime(thread: unknown): string | null;
+export const RelativeTimeLabel: ComponentType<{ timestamp: string }>;

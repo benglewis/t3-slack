@@ -16,20 +16,33 @@ function insert(anchor, value) {
   code = code.replace(anchor, value);
 }
 if (!code.includes('from "./SlackInbox.js"')) {
-  insert(
-    "{(() => {\n                    const draggedOutline",
-    '<SlackPane pane="regular" />{(() => {\n                    const draggedOutline',
-  );
-  insert(
-    "{settledShelfExpanded && hiddenSettledCount",
-    '{settledShelfExpanded && <SlackPane pane="settled" />}{settledShelfExpanded && hiddenSettledCount',
-  );
-  code = 'import {SlackPane} from "./SlackInbox.js";\nimport "./SlackInbox.css";\n' + code;
+  code =
+    'import {SlackList,SlackSearch} from "./SlackInbox.js";\nimport "./SlackInbox.css";\n' + code;
 }
 code = code
   .replace(/<SlackProvider>\s*<SidebarContent/, "<SidebarContent")
   .replace(/<\/SidebarContent>\s*<\/SlackProvider>/, "</SidebarContent>")
-  .replace("SlackProvider, SlackPane", "SlackPane");
+  .replace(
+    /import \{[^}]*\} from "\.\/SlackInbox.js";/,
+    'import {SlackList,SlackSearch} from "./SlackInbox.js";',
+  )
+  .replace('<SlackPane pane="regular" />', "")
+  .replace('{settledShelfExpanded && <SlackPane pane="settled" />}', "");
+if (!code.includes("<SlackSearch ")) {
+  insert(
+    "{isSearchingThreads ? (\n              threadSearchResults",
+    "{isSearchingThreads && <SlackSearch key={threadSearchQuery} query={threadSearchQuery} clear={clearThreadSearch}/>}{isSearchingThreads ? (\n              threadSearchResults",
+  );
+  code = code.replace("No threads found", "No agent threads found");
+}
+if (!code.includes("<SlackList ")) {
+  const end = code.lastIndexOf("return items;");
+  if (end < code.indexOf("const renderThreadRow =")) throw Error("Missing sidebar rows");
+  code =
+    code.slice(0, end) +
+    "return <SlackList items={items} expanded={settledShelfExpanded}/>;" +
+    code.slice(end + 13);
+}
 const sidebar = code;
 const layout = resolve(dir, "AppSidebarLayout.tsx");
 code = readFileSync(layout, "utf8");
@@ -59,7 +72,7 @@ await build({
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function SlackPane(props:{pane:"regular"|"settled"}):ReactNode;',
+  'import type {ReactNode} from "react"; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function SlackList(props:{items:ReactNode[];expanded:boolean}):ReactNode;',
 );
 writeFileSync(file, sidebar);
 writeFileSync(layout, code);

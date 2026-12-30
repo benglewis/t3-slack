@@ -34,3 +34,18 @@ test("mentions and VIPs include replies and distinguish DMs from posts", () => {
   assert.deepEqual(selected([{ ...parent, unread: true }], true), ["all", "attention", "dm"]);
   assert.deepEqual(selected([{ ...parent, unread: true }], false), ["all", "channel"]);
 });
+
+test("interleaves activity in milliseconds and keeps code groups together", async () => {
+  const { interleave } = await import("./src/inbox.ts");
+  const code = [
+    { time: 1000, rows: ["older"] },
+    { time: 3000, rows: ["group", "member"] },
+  ];
+  const slack = [
+    { time: 4000, rows: ["new reply"] },
+    { time: 2000, rows: ["DM"] },
+  ];
+  assert.deepEqual(interleave(code, slack), ["new reply", "group", "member", "DM", "older"]);
+  assert.deepEqual(interleave(code, []), ["older", "group", "member"]);
+  assert.deepEqual(interleave([], slack), ["new reply", "DM"]);
+});

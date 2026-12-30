@@ -43,3 +43,11 @@ export function inPane(
       return !row.direct;
   }
 }
+
+export function interleave<T>(
+  code: { time: number; rows: T[] }[],
+  slack: { time: number; rows: T[] }[],
+) {
+  if (!slack.length) return code.flatMap((group) => group.rows);
+  return [...code, ...slack].sort((a, b) => b.time - a.time).flatMap((group) => group.rows);
+}

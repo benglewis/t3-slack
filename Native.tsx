@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useRouter } from "@tanstack/react-router";
+import { useRouter, useLocation } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import {
   ArrowLeft,
@@ -25,6 +25,7 @@ import {
   ChevronsDown,
   History as HistoryIcon,
 } from "lucide-react";
+import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { ComposerPromptEditorTiptap } from "./ComposerPromptEditorTiptap";
@@ -75,12 +76,24 @@ export function Action({ label, ...props }) {
     </SharedTooltipTrigger>
   );
 }
-export function useNavigation() {
+export function useNavigation(account) {
   const router = useRouter();
-  return router;
+  const location = useLocation();
+  const entry = location.state.slackThread;
+  const current = entry?.account === account ? entry : undefined;
+  function select(id, ts) {
+    if (!id) {
+      if (current) router.history.back();
+      return;
+    }
+    if (current?.id === id && current?.ts === ts) return;
+    router.history.push(location.href, { slackThread: { account, id, ts } });
+  }
+  return { selected: current?.id ?? "", match: current, select };
 }
-export function History({ messages, unread, renderRow }) {
-  const [index] = useState(() => messages.findIndex((m) => unread(m.ts)));
+export function History({ messages, unread, renderRow, match }) {
+  const [initial] = useState(() => messages.findIndex((m) => unread(m.ts)));
+  const index = match ? messages.findIndex((m) => m.ts === match) : initial;
   return (
     <LegendList
       data={messages}
@@ -127,3 +140,21 @@ export function Editor({ editorRef, value, disabled, placeholder, change, send }
     />
   );
 }
+
+export function Picker({ label, open, onOpenChange, children }) {
+  const Icon = icons[label];
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger
+        render={<Button type="button" size="icon-sm" variant="ghost" aria-label={label} />}
+      >
+        <Icon />
+      </PopoverTrigger>
+      <PopoverPopup side="top" width="md" align="start" padding="compact" aria-label={label}>
+        {children}
+      </PopoverPopup>
+    </Popover>
+  );
+}
+export { resolveThreadActivityTimestamp as activityTime } from "@t3tools/client-runtime/state/thread-sort";
+export { RelativeTimeLabel } from "./sidebar/SidebarThreadRow";

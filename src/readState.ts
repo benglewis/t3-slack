@@ -1,4 +1,4 @@
-type Message = { ts: string; user?: string; thread_ts?: string };
+type Message = { subtype?: string; ts: string; user?: string; thread_ts?: string };
 export type Snapshot = {
   team: string;
   viewer: string;
@@ -44,9 +44,12 @@ export function readPlan(snapshot: Snapshot | null, marks: Marks) {
     const known = Number(last_read) > 0;
     const unseen = new Set<string>();
     const candidates = messages.filter(
-      ({ user, ts }) =>
+      ({ user, ts, subtype }) =>
         marks[id]?.[ts] === "unread" ||
-        (known && user !== snapshot?.viewer && after(ts, last_read)),
+        (known &&
+          !subtype?.endsWith("_unread_ignore") &&
+          user !== snapshot?.viewer &&
+          after(ts, last_read)),
     );
     for (const message of candidates) {
       if (marks[id]?.[message.ts] !== "seen") {

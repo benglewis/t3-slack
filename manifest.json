@@ -19,7 +19,10 @@
         "im:write",
         "mpim:write",
         "users:read",
+        "files:read",
         "emoji:read",
+        "reactions:read",
+        "search:read",
         "reactions:write",
         "chat:write"
       ]

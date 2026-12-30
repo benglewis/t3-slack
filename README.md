@@ -21,7 +21,9 @@ Save drafts. In T3 Code choose **View → Use Custom Frontend…**, select the p
 
 ## Using the inbox
 
-Each DM or group DM has one row. Each channel post has a row with its replies inside. Unread conversations appear above agent threads. Expand **Settled** for read conversations. In each section the Slack button toggles visibility and the adjacent menu independently selects all Slack, DMs and mentions, VIPs, DMs, or channels. Star a sender in a message to make them a VIP. Filters consider the whole conversation, including replies.
+Each DM or group DM has one row. Each channel post has a row with its replies inside. Unread conversations appear alongside active agent threads in order of latest activity. Expand **Settled** for the same ordering across read Slack conversations and settled agent threads. Pinned, Working and Snoozed stay separate. Groups and project folders move as units. In each section the Slack button toggles visibility and the adjacent menu independently selects all Slack, DMs and mentions, VIPs, DMs, or channels. Star a sender in a message to make them a VIP. Filters consider the whole conversation, including replies.
+
+Use sidebar search to find loaded Slack conversations by name, author or message. Choose **Search Slack** to send the query to Slack and include older results from joined conversations. Back and Forward revisit Slack threads and search matches.
 
 Open a Slack row in the main thread pane. Use the T3 editor and the mention and emoji pickers. Enter sends, Shift+Enter adds a line, and Cmd/Ctrl+Enter sends from a list. Hover over an action for its label. Choose an agent thread or the back arrow to return. Forwarding shares the original permalink and respects the recipient's existing access. GitHub and Linear links use available previews or readable labels. Unsupported formatting falls back to text. Standard emoji come from emoji-datasource 16 and workspace emoji come from Slack.
 

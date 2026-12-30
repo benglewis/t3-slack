@@ -290,3 +290,81 @@ test("older messages with a positive unread count keep their Slack cursor", asyn
   assert.equal(row.complete, true);
   assert.ok(!row.caughtUp);
 });
+
+test("image previews use authenticated Slack thumbnails and reject redirects and non-images", async () => {
+  let requests = 0;
+  const client = slackClient("fake", async (url, options) => {
+    requests++;
+    assert.equal(url.href, "https://files.slack.com/thumb");
+    assert.equal(options.headers.Authorization, "Bearer fake");
+    assert.equal(options.redirect, "error");
+    return new Response(new Uint8Array([1, 2, 3]), {
+      headers: { "Content-Type": requests === 1 ? "image/png" : "text/html" },
+    });
+  });
+  const file = {
+    thumb_720: "https://files.slack.com/thumb",
+    url_private: "https://files.slack.com/full",
+  };
+  assert.deepEqual((await client.image(file)).bytes, Buffer.from([1, 2, 3]));
+  await assert.rejects(client.image(file), /image_unavailable/);
+  await assert.rejects(client.image({ url_private: "https://example.com/" }), /invalid_image/);
+  const dispatch = companion(client);
+  await assert.rejects(dispatch("image", { channel: "C", ts: "1", file: "F" }), /unknown_image/);
+  assert.equal(requests, 2);
+});
+
+test("search runs on request, opens the parent of a match and refreshes reactions", async () => {
+  const calls = [];
+  const dispatch = companion(async (method, params) => {
+    calls.push(method);
+    switch (method) {
+      case "auth.test":
+        return { user_id: "U", team_id: "T" };
+      case "users.list":
+        return { members: [] };
+      case "emoji.list":
+        return { emoji: {} };
+      case "users.conversations":
+        return { channels: [{ id: "C" }] };
+      case "conversations.info":
+        return { channel: { last_read: "9" } };
+      case "conversations.history":
+        return { messages: [] };
+      case "search.messages":
+        return {
+          messages: {
+            matches: [
+              {
+                channel: { id: "C" },
+                ts: "2",
+                text: "example",
+                permalink: "https://example.slack.com/archives/C/p2?thread_ts=1",
+              },
+              { channel: { id: "X" }, ts: "3" },
+            ],
+            paging: { pages: 2 },
+          },
+        };
+      case "conversations.replies":
+        return { messages: [{ ts: params.ts }, { ts: "2", thread_ts: "1" }] };
+      case "reactions.add":
+        return { ok: true };
+      case "reactions.get":
+        return { message: { reactions: [{ name: "heart", count: 2, users: ["U", "A"] }] } };
+      default:
+        assert.fail(method);
+    }
+  });
+  await dispatch("snapshot");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(!calls.includes("search.messages"));
+  const { matches, more } = await dispatch("search", { query: "example" });
+  assert.equal(more, true);
+  assert.deepEqual(matches, [{ channel: "C", ts: "2", root: "1", text: "example" }]);
+  await dispatch("openResult", matches[0]);
+  await dispatch("reactions.add", { channel: "C", timestamp: "2", name: "heart" });
+  const { channels } = await dispatch("snapshot");
+  assert.equal(channels[0].messages[1].reactions[0].count, 2);
+  assert.ok(!calls.includes("conversations.mark"));
+});

@@ -1,5 +1,6 @@
 import {
   createContext,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -7,10 +8,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Action, SidebarInset, useNavigation } from "./SlackNative";
+import {
+  RelativeTimeLabel,
+  activityTime,
+  Action,
+  SidebarInset,
+  useNavigation,
+} from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
 import { useReads } from "./reads";
-import { filters, inPane, type Pane, type Preferences } from "./inbox";
+import { interleave, filters, inPane, type Pane, type Preferences } from "./inbox";
 import "./sidebar.css";
 
 type Channel = {
@@ -54,7 +61,17 @@ function rows(data: Snapshot) {
             /<@(\w+)>/g,
             (_, id) => "@" + (data.users[id] || id),
           ) || "Attachment";
-        return { id: channel.id + ":" + key, channel, messages, title, preview, latest: last.ts };
+        return {
+          id: channel.id + ":" + key,
+          channel,
+          messages,
+          title,
+          preview,
+          latest:
+            Number(messages[0].latest_reply) > Number(last.ts)
+              ? messages[0].latest_reply!
+              : last.ts,
+        };
       });
     })
     .sort((a, b) => b.latest.localeCompare(a.latest));
@@ -64,7 +81,9 @@ function useInbox() {
   const [token, setToken] = useState("");
   const [snapshot, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
-  const [selected, select] = useState("");
+  const { selected, match, select } = useNavigation(
+    JSON.stringify([snapshot?.team, snapshot?.viewer]),
+  );
   const [version, bump] = useState(0);
   const refresh = useCallback(() => bump((n) => n + 1), []);
   const api = useCallback(
@@ -75,6 +94,8 @@ function useInbox() {
         body: JSON.stringify({ method, params }),
         signal: AbortSignal.timeout(30000),
       });
+      if (method === "image" && res.ok && res.headers.get("Content-Type")?.startsWith("image/"))
+        return { ok: true, image: await res.blob() };
       const result = await res.json();
       if (!res.ok || !result.ok) throw Error(result.error || "Slack connection failed");
       return result;
@@ -159,7 +180,6 @@ function useInbox() {
     }
   }
   function connect(value: string) {
-    select("");
     setData(null);
     setError("");
     setToken(value);
@@ -180,6 +200,7 @@ function useInbox() {
     toggleVip,
     update: (p: Preferences) => persist(p, ids),
     selected,
+    match,
     select,
     api,
     refresh,
@@ -188,16 +209,6 @@ function useInbox() {
 const Context = createContext<ReturnType<typeof useInbox> | null>(null);
 export function SlackProvider({ children }: { children: ReactNode }) {
   const state = useInbox();
-  const router = useNavigation();
-  const { select } = state;
-  useEffect(() => router.subscribe("onBeforeNavigate", () => select("")), [router, select]);
-  useEffect(() => {
-    function activate(event: MouseEvent) {
-      if (event.target instanceof Element && event.target.closest("[data-sidebar-row]")) select("");
-    }
-    document.addEventListener("click", activate, true);
-    return () => document.removeEventListener("click", activate, true);
-  }, [select]);
   return <Context.Provider value={state}>{children}</Context.Provider>;
 }
 export function SlackContent({ children }: { children: ReactNode }) {
@@ -221,7 +232,13 @@ export function SlackContent({ children }: { children: ReactNode }) {
         {state.historyError && <span role="alert">{state.historyError}</span>}
       </header>
       <Messages
-        key={row.id}
+        key={
+          row.id +
+          (state.match?.ts && row.messages.some((m) => m.ts === state.match?.ts)
+            ? state.match.ts
+            : "")
+        }
+        match={state.match?.id === row.id ? state.match.ts : undefined}
         channel={row.channel}
         messages={row.messages}
         viewer={snapshot.viewer}
@@ -239,7 +256,56 @@ export function SlackContent({ children }: { children: ReactNode }) {
     </SidebarInset>
   );
 }
-export function SlackPane({ pane }: { pane: Pane }) {
+function rowKey(node: ReactNode) {
+  return isValidElement(node) ? String(node.key) : "";
+}
+export function SlackList({ items, expanded }: { items: ReactNode[]; expanded: boolean }) {
+  const start = items.findIndex((n) => rowKey(n) === "pinned-divider") + 1;
+  const boundary = items.findIndex((n) =>
+    ["working-shelf-header", "snoozed-shelf-header", "settled-shelf-header"].includes(rowKey(n)),
+  );
+  const end = boundary < 0 ? items.length : boundary;
+  const settled = items.findIndex((n) => rowKey(n) === "settled-placeholder") + 1;
+  return (
+    <>
+      {items.slice(0, start)}
+      <SlackPane pane="regular" code={items.slice(start, end)} />
+      {items.slice(end, settled || items.length)}
+      {expanded && <SlackPane pane="settled" code={settled ? items.slice(settled) : []} />}
+    </>
+  );
+}
+function groupRows(nodes: ReactNode[]) {
+  const groups: { time: number; rows: ReactNode[] }[] = [];
+  let folder = false;
+  for (const node of nodes) {
+    const key = rowKey(node);
+    const props = isValidElement<{
+      thread?: unknown;
+      outline?: { members: unknown[] };
+      navigationParent?: string;
+    }>(node)
+      ? node.props
+      : {};
+    const previous = groups.at(-1);
+    if (key.startsWith("project-folder:")) folder = true;
+    const time = (thread: unknown) => Date.parse(activityTime(thread) ?? "") || 0;
+    const at = props.thread
+      ? time(props.thread)
+      : (props.outline?.members.reduce<number>((max, m) => Math.max(max, time(m)), 0) ?? 0);
+    if (
+      previous &&
+      (key.startsWith("project-folder-more:") ||
+        (props.thread &&
+          (folder || (props.navigationParent && !props.navigationParent.startsWith("shelf:")))))
+    ) {
+      previous.rows.push(node);
+      previous.time = Math.max(previous.time, at);
+    } else groups.push({ time: at, rows: [node] });
+  }
+  return groups;
+}
+function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
   const [older, setOlder] = useState("");
   const {
     connect,
@@ -260,30 +326,35 @@ export function SlackPane({ pane }: { pane: Pane }) {
   const [limit, more] = useState(12);
   const regular = pane === "regular";
   if (!snapshot)
-    return regular ? (
-      <div className="slack-pane">
-        {token && !error ? (
-          "Connecting to Slack…"
-        ) : (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              connect(String(new FormData(e.currentTarget).get("code")).trim());
-            }}
-          >
-            <input
-              type="password"
-              name="code"
-              placeholder="Slack pairing code"
-              aria-label="Slack pairing code"
-              required
-            />
-            <Action label="Connect" type="submit" />
-          </form>
-        )}
-        {error && <p role="alert">{error}</p>}
-      </div>
-    ) : null;
+    return (
+      <>
+        {regular ? (
+          <div className="slack-pane">
+            {token && !error ? (
+              "Connecting to Slack…"
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  connect(String(new FormData(e.currentTarget).get("code")).trim());
+                }}
+              >
+                <input
+                  type="password"
+                  name="code"
+                  placeholder="Slack pairing code"
+                  aria-label="Slack pairing code"
+                  required
+                />
+                <Action label="Connect" type="submit" />
+              </form>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </div>
+        ) : null}
+        {code}
+      </>
+    );
   const setting = prefs[pane];
   const items = all.filter(
     (row) =>
@@ -304,107 +375,229 @@ export function SlackPane({ pane }: { pane: Pane }) {
       ),
   );
   return (
-    <section className="slack-pane" aria-label={regular ? "Unread Slack" : "Settled Slack"}>
-      <div className="slack-controls">
-        <button
-          aria-pressed={setting.visible}
-          onClick={() => update({ ...prefs, [pane]: { ...setting, visible: !setting.visible } })}
-        >
-          Slack {setting.visible ? items.length : "off"}
-        </button>
-        <select
-          aria-label={regular ? "Filter unread Slack" : "Filter settled Slack"}
-          value={setting.filter}
-          onChange={(e) => update({ ...prefs, [pane]: { visible: true, filter: e.target.value } })}
-        >
-          {Object.entries(filters).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        {regular && <Action label="Disconnect Slack" onClick={() => connect("")} />}
-      </div>
-      {regular && error && <p role="alert">{error}</p>}
-      {regular && snapshot.loading && (
-        <p role="status">
-          {snapshot.progress
-            ? (snapshot.progress.phase === "recent"
-                ? "Checking conversations"
-                : "Loading unread history") +
-              " · " +
-              snapshot.progress.checked +
-              " / " +
-              snapshot.progress.total
-            : "Refreshing Slack…"}
-        </p>
-      )}
-      {!regular && setting.visible && (older || snapshot.channels.some((c) => c.before)) && (
+    <>
+      <section className="slack-pane" aria-label={regular ? "Unread Slack" : "Settled Slack"}>
         <div className="slack-controls">
-          <select
-            aria-label="Older Slack history"
-            value={older}
-            onChange={(e) => setOlder(e.target.value)}
+          <button
+            aria-pressed={setting.visible}
+            onClick={() => update({ ...prefs, [pane]: { ...setting, visible: !setting.visible } })}
           >
-            <option value="">Older history…</option>
-            {snapshot.channels
-              .filter((c) => c.before || c.id === older)
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.direct ? c.name : "#" + c.name}
-                </option>
-              ))}
+            Slack {setting.visible ? items.length : "off"}
+          </button>
+          <select
+            aria-label={regular ? "Filter unread Slack" : "Filter settled Slack"}
+            value={setting.filter}
+            onChange={(e) =>
+              update({ ...prefs, [pane]: { visible: true, filter: e.target.value } })
+            }
+          >
+            {Object.entries(filters).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
           </select>
-          <Action
-            label="Load older messages"
-            disabled={!!fetching || !snapshot.channels.some((c) => c.id === older && c.before)}
-            onClick={() => {
-              more(limit + 50);
-              void loadHistory(older);
-            }}
-          />
+          {regular && <Action label="Disconnect Slack" onClick={() => connect("")} />}
         </div>
+        {regular && error && <p role="alert">{error}</p>}
+        {regular && snapshot.loading && (
+          <p role="status">
+            {snapshot.progress
+              ? (snapshot.progress.phase === "recent"
+                  ? "Checking conversations"
+                  : "Loading unread history") +
+                " · " +
+                snapshot.progress.checked +
+                " / " +
+                snapshot.progress.total
+              : "Refreshing Slack…"}
+          </p>
+        )}
+        {!regular && setting.visible && (older || snapshot.channels.some((c) => c.before)) && (
+          <div className="slack-controls">
+            <select
+              aria-label="Older Slack history"
+              value={older}
+              onChange={(e) => setOlder(e.target.value)}
+            >
+              <option value="">Older history…</option>
+              {snapshot.channels
+                .filter((c) => c.before || c.id === older)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.direct ? c.name : "#" + c.name}
+                  </option>
+                ))}
+            </select>
+            <Action
+              label="Load older messages"
+              disabled={!!fetching || !snapshot.channels.some((c) => c.id === older && c.before)}
+              onClick={() => {
+                more(limit + 50);
+                void loadHistory(older);
+              }}
+            />
+          </div>
+        )}
+        {!regular && historyError && <p role="alert">{historyError}</p>}
+        {regular && snapshot.progress?.retryAt && snapshot.progress.retryAt > Date.now() ? (
+          <p>
+            Slack rate limit · retry at {new Date(snapshot.progress.retryAt).toLocaleTimeString()}
+          </p>
+        ) : null}
+      </section>
+      {interleave<ReactNode>(
+        groupRows(code),
+        items.slice(0, limit).map((row) => ({
+          time: Number(row.latest) * 1000,
+          rows: [
+            <div className="slack-pane sl-interleaved" key={"slack:" + row.id}>
+              <button
+                className="slack-row"
+                aria-current={selected === row.id}
+                key={row.id}
+                onClick={() => {
+                  select(row.id);
+                  const root = row.messages[0];
+                  if (!row.channel.direct && (root.reply_count ?? 0) > row.messages.length - 1)
+                    void loadHistory(row.channel.id, root.ts);
+                }}
+              >
+                <span>
+                  {regular && <i />}
+                  <span style={{ float: "right", marginLeft: 6 }}>
+                    <RelativeTimeLabel
+                      timestamp={new Date(Number(row.latest) * 1000).toISOString()}
+                    />
+                  </span>
+                  {row.title}
+                </span>
+                <small>
+                  {regular
+                    ? (
+                        row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))?.text ||
+                        "Attachment"
+                      ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
+                    : row.preview}
+                </small>
+                {!row.channel.direct &&
+                  (row.messages.length > 1 || !!row.messages[0].reply_count) && (
+                    <small>
+                      ↳ {row.messages[0].reply_count ?? row.messages.length - 1}{" "}
+                      {(row.messages[0].reply_count ?? row.messages.length - 1) === 1
+                        ? "reply"
+                        : "replies"}
+                    </small>
+                  )}
+              </button>
+            </div>,
+          ],
+        })),
       )}
-      {!regular && historyError && <p role="alert">{historyError}</p>}
-      {regular && snapshot.progress?.retryAt && snapshot.progress.retryAt > Date.now() ? (
-        <p>
-          Slack rate limit · retry at {new Date(snapshot.progress.retryAt).toLocaleTimeString()}
-        </p>
-      ) : null}
-      {items.slice(0, limit).map((row) => (
-        <button
-          className="slack-row"
-          aria-current={selected === row.id}
-          key={row.id}
-          onClick={() => {
-            select(row.id);
-            const root = row.messages[0];
-            if (!row.channel.direct && (root.reply_count ?? 0) > row.messages.length - 1)
-              void loadHistory(row.channel.id, root.ts);
-          }}
-        >
-          <span>
-            {regular && <i />}
-            {row.title}
-          </span>
-          <small>
-            {regular
-              ? (
-                  row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))?.text ||
-                  "Attachment"
-                ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
-              : row.preview}
-          </small>
-          {!row.channel.direct && (row.messages.length > 1 || !!row.messages[0].reply_count) && (
-            <small>
-              ↳ {row.messages[0].reply_count ?? row.messages.length - 1}{" "}
-              {(row.messages[0].reply_count ?? row.messages.length - 1) === 1 ? "reply" : "replies"}
-            </small>
-          )}
-        </button>
-      ))}
       {items.length > limit && (
         <Action label="Show more Slack conversations" onClick={() => more(limit + 24)} />
+      )}
+    </>
+  );
+}
+
+type Hit = { channel: string; ts: string; root: string; text: string };
+export function SlackSearch({ query, clear }: { query: string; clear: () => void }) {
+  const { snapshot, all, api, select, refresh } = useContext(Context)!;
+  const [remote, setRemote] = useState<Hit[]>([]);
+  const [page, setPage] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [limit, setLimit] = useState(8);
+  if (!snapshot) return null;
+  const term = query.trim().toLowerCase();
+  const hits = new Map<string, Hit>();
+  for (const row of all) {
+    const msg =
+      row.messages.findLast(
+        (m) =>
+          m.text?.toLowerCase().includes(term) ||
+          snapshot.users[m.user ?? ""]?.toLowerCase().includes(term),
+      ) ?? (row.title.toLowerCase().includes(term) ? row.messages.at(-1) : undefined);
+    if (msg)
+      hits.set(row.id, {
+        channel: row.channel.id,
+        root: msg.thread_ts || msg.ts,
+        ts: msg.ts,
+        text: msg.text || "Attachment",
+      });
+  }
+  const channels = new Map(snapshot.channels.map((c) => [c.id, c]));
+  for (const hit of remote) {
+    const room = channels.get(hit.channel);
+    if (!room) continue;
+    const key = room.id + ":" + (room.direct ? room.id : hit.root);
+    if (!hits.has(key)) hits.set(key, hit);
+  }
+  async function run(task: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await task();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="slack-pane" aria-label="Slack search">
+      <div className="slack-controls">
+        <strong>Slack · {hits.size}</strong>
+        {page > 0 && (
+          <button
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const result = await api("search", { query, page });
+                setRemote([...remote, ...result.matches]);
+                setPage(result.more ? page + 1 : 0);
+                setLimit(limit + 20);
+              })
+            }
+          >
+            {page === 1 ? "Search Slack" : "More from Slack"}
+          </button>
+        )}
+      </div>
+      {busy && <p>Loading…</p>}
+      {error && <p role="alert">{error}</p>}
+      {Array.from(hits)
+        .slice(0, limit)
+        .map(([id, hit]) => {
+          const room = channels.get(hit.channel)!;
+          return (
+            <button
+              className="slack-row"
+              key={id}
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const root = room.messages.find((m) => m.ts === hit.root);
+                  if (!room.messages.some((m) => m.ts === hit.ts) || root?.reply_count) {
+                    await api("openResult", { channel: room.id, root: hit.root });
+                    refresh();
+                  }
+                  select(id, hit.ts);
+                  clear();
+                })
+              }
+            >
+              <span>
+                {room.direct ? "" : "#"}
+                {room.name}
+              </span>
+              <small>{hit.text}</small>
+            </button>
+          );
+        })}
+      {hits.size > limit && (
+        <Action label="Show more Slack conversations" onClick={() => setLimit(limit + 20)} />
       )}
     </section>
   );

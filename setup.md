@@ -53,3 +53,9 @@ For older messages, expand **Settled**, choose a conversation under **Older hist
 Slack can omit new replies from the recent channel feed when their parent post is older. Load the parent and open it to check those replies. Cached replies with unchanged counts and timestamps can miss external edits or reactions until the companion restarts. Failed or incomplete unread ranges block cursor advancement. Manual unread marks stay in the frontend.
 
 The companion refreshes membership, users and custom emoji every five minutes while polling. A new recent scan starts at least 30 seconds after the previous scan finishes.
+
+## Image previews, reactions and workspace search
+
+For an existing install, open your app at [Slack Apps](https://api.slack.com/apps). Under **OAuth & Permissions → User Token Scopes**, add `files:read`, `reactions:read` and `search:read` and reinstall the app. These allow previews of files you can access, refreshing reactions, and searching your Slack history. If Slack issues a replacement user token, run `node service.mjs token` and paste it at the hidden prompt. Run `node service.mjs update` and then `node service.mjs pair` to connect the updated companion.
+
+Slack image uploads load as their rows enter view. The companion requests a thumbnail when available. Unavailable previews and files over the 8 MiB preview limit fall back to a link.

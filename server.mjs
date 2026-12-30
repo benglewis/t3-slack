@@ -44,6 +44,29 @@ export function slackClient(token, request = fetch) {
     }
     throw Error("ratelimited");
   };
+  client.image = async (file) => {
+    const url = new URL(file.thumb_960 || file.thumb_720 || file.thumb_480 || file.url_private);
+    if (url.origin !== "https://files.slack.com" || url.username || url.password)
+      throw Error("invalid_image");
+    const response = await request(url, {
+      headers: { Authorization: "Bearer " + token },
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    });
+    const type = response.headers.get("content-type")?.split(";")[0];
+    if (!response.ok || !/^image\/(png|jpeg|webp|gif|avif)$/.test(type)) {
+      await response.body?.cancel();
+      throw Error("image_unavailable");
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > 8 * 1024 * 1024) throw Error("image_too_large");
+      chunks.push(chunk);
+    }
+    return { type, bytes: Buffer.concat(chunks) };
+  };
   client.retryAt = () => Math.max(0, ...next.values());
   return client;
 }
@@ -322,6 +345,57 @@ export function companion(call) {
         errors: [...errors.values()],
       };
     }
+    if (method === "search") {
+      if (typeof params.query !== "string" || !params.query.trim() || params.query.length > 1000)
+        throw Error("invalid_search");
+      const page = Number.isSafeInteger(params.page) && params.page > 0 ? params.page : 1;
+      const { messages } = await call("search.messages", {
+        query: params.query.trim(),
+        count: 20,
+        page,
+        sort: "timestamp",
+        sort_dir: "desc",
+      });
+      const matches = [];
+      for (const hit of messages.matches) {
+        const row = channels.get(hit.channel?.id);
+        if (!row || !hit.ts || ["channel_join", "group_join"].includes(hit.subtype)) continue;
+        let parent = hit.thread_ts;
+        if (!parent && hit.permalink)
+          parent = URL.parse(hit.permalink)?.searchParams.get("thread_ts");
+        matches.push({
+          channel: row.id,
+          ts: hit.ts,
+          root: parent || hit.ts,
+          text: hit.text || "Attachment",
+        });
+      }
+      return {
+        ok: true,
+        matches,
+        more: page < (messages.paging?.pages ?? messages.pagination?.page_count ?? 1),
+      };
+    }
+    if (method === "openResult") {
+      const row = channels.get(params.channel);
+      if (!row || !/^\d+(?:\.\d+)?$/.test(params.root)) throw Error("unknown_thread");
+      const replies = await pages(call, "conversations.replies", "messages", {
+        channel: row.id,
+        ts: params.root,
+      });
+      if (!replies.some((m) => m.ts === params.root)) throw Error("unknown_thread");
+      const merged = new Map(row.messages.map((m) => [m.ts, m]));
+      for (const message of replies) merged.set(message.ts, message);
+      row.messages = [...merged.values()].sort((a, b) => Number(a.ts) - Number(b.ts));
+      row.revision = ++revision;
+      return { ok: true };
+    }
+    if (method === "image") {
+      const message = channels.get(params.channel)?.messages.find((m) => m.ts === params.ts);
+      const file = message?.files?.find((f) => f.id && f.id === params.file);
+      if (!file?.mimetype?.startsWith("image/")) throw Error("unknown_image");
+      return call.image(file);
+    }
     if (method === "older" || method === "thread") {
       const row = channels.get(params.channel);
       if (!row) throw Error("unknown_channel");
@@ -357,6 +431,22 @@ export function companion(call) {
     const result = await call(method, params);
     if (method === "conversations.mark") {
       Object.assign(channels.get(params.channel), { last_read: params.ts, revision: ++revision });
+    } else if (method === "reactions.add" || method === "reactions.remove") {
+      const row = channels.get(params.channel);
+      const message = row?.messages.find((m) => m.ts === params.timestamp);
+      if (message) {
+        try {
+          const current = await call("reactions.get", {
+            channel: row.id,
+            timestamp: params.timestamp,
+            full: true,
+          });
+          message.reactions = current.message.reactions ?? [];
+          row.revision = ++revision;
+        } catch {
+          void refresh(row.id, true);
+        }
+      }
     } else if (method !== "chat.getPermalink" && method !== "chat.scheduleMessage") {
       void refresh(params.channel, true);
     }
@@ -393,7 +483,13 @@ export function handler(dispatch, code) {
         if (body.length > 1000000) return fail(413, "too_large");
       }
       const { method, params } = JSON.parse(body);
-      res.end(JSON.stringify(await dispatch(method, params)));
+      const result = await dispatch(method, params);
+      if (method === "image") {
+        res.setHeader("Content-Type", result.type);
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        return res.end(result.bytes);
+      }
+      res.end(JSON.stringify(result));
     } catch (error) {
       fail(200, /^[a-z0-9_]+$/.test(error.message) ? error.message : "request_failed");
     }

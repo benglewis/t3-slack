@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import {
+  Picker,
   Action,
   Editor,
   History,
@@ -18,8 +20,9 @@ export interface SlackMessage {
   ts: string;
   thread_ts?: string;
   reply_count?: number;
+  latest_reply?: string;
   blocks?: Part[];
-  reactions?: { name: string; count: number; users: string[] }[];
+  reactions?: { name: string; count: number; users?: string[] }[];
   attachments?: {
     title?: string;
     title_link?: string;
@@ -28,9 +31,10 @@ export interface SlackMessage {
     text?: string;
     fallback?: string;
   }[];
-  files?: { name?: string; permalink?: string }[];
+  files?: { id?: string; mimetype?: string; name?: string; permalink?: string }[];
 }
 interface Props {
+  match?: string;
   channel: { id: string; name: string; direct: boolean };
   messages: SlackMessage[];
   viewer: string;
@@ -40,7 +44,7 @@ interface Props {
   api: (
     method: string,
     params: object,
-  ) => Promise<{ ok: boolean; error?: string; permalink?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; permalink?: string; image?: Blob }>;
   refresh: () => void;
   vips: Set<string>;
   toggleVip: (id: string) => void;
@@ -64,6 +68,58 @@ function link(url: string | undefined, label?: string) {
   );
 }
 
+function Picture({
+  file,
+  channel,
+  ts,
+  api,
+}: {
+  file: NonNullable<SlackMessage["files"]>[number];
+  channel: string;
+  ts: string;
+  api: Props["api"];
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [src, setSrc] = useState("");
+  const [failed, fail] = useState(false);
+  const id = file.id;
+  useEffect(() => {
+    let active = true;
+    let url = "";
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      observer.disconnect();
+      void api("image", { channel, ts, file: id })
+        .then(({ image }) => {
+          if (!active) return;
+          if (!image) throw Error("missing_image");
+          url = URL.createObjectURL(image);
+          setSrc(url);
+        })
+        .catch(() => {
+          if (active) fail(true);
+        });
+    });
+    if (ref.current) observer.observe(ref.current);
+    return () => {
+      active = false;
+      observer.disconnect();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [api, channel, ts, id]);
+  return (
+    <div ref={ref} className="sl-picture">
+      {failed ? (
+        link(file.permalink, file.name || "Open image in Slack")
+      ) : src ? (
+        <img src={src} alt={file.name || "Slack image"} onError={() => fail(true)} />
+      ) : (
+        "Loading image…"
+      )}
+    </div>
+  );
+}
+
 export default function Messages(p: Props) {
   const [draft, setDraft] = useState("");
   const [edit, setEdit] = useState<string>();
@@ -81,7 +137,9 @@ export default function Messages(p: Props) {
   const target = thread ?? (p.channel.direct ? undefined : (root?.thread_ts ?? root?.ts));
 
   function emoji(name: string, tone?: number) {
-    let key = name;
+    const [base, modifier] = name.split("::skin-tone-");
+    if (modifier) tone = Number(modifier);
+    let key = base;
     const seen = new Set<string>();
     while (p.emoji[key]?.startsWith("alias:") && !seen.has(key)) {
       seen.add(key);
@@ -99,7 +157,10 @@ export default function Messages(p: Props) {
   }
 
   function part(b: Part, key: number): ReactNode {
-    const body = b.elements?.map(part);
+    const body =
+      b.type === "rich_text_preformatted"
+        ? b.elements?.map((e) => e.text).join("")
+        : b.elements?.map(part);
     switch (b.type) {
       case "rich_text":
       case "rich_text_section":
@@ -124,6 +185,11 @@ export default function Messages(p: Props) {
       }
     }
     let value: ReactNode = b.text;
+    if (b.type === "text" && b.text && !(typeof b.style === "object" && b.style.code)) {
+      value = b.text
+        .split(/(:[\w+-]+:(?::skin-tone-[2-6]:)?)/g)
+        .map((piece, i) => (i % 2 ? <span key={i}>{emoji(piece.slice(1, -1))}</span> : piece));
+    }
     if (b.user_id) value = <mark>@{p.users[b.user_id] ?? b.user_id}</mark>;
     if (b.channel_id)
       value = <mark>#{p.channels.find((c) => c.id === b.channel_id)?.name ?? b.channel_id}</mark>;
@@ -198,7 +264,7 @@ export default function Messages(p: Props) {
     });
   }
   function react(m: SlackMessage, name: string) {
-    const mine = m.reactions?.find((r) => r.name === name)?.users.includes(p.viewer);
+    const mine = m.reactions?.find((r) => r.name === name)?.users?.includes(p.viewer);
     void run(async () => {
       await call(mine ? "reactions.remove" : "reactions.add", { channel, timestamp: m.ts, name });
     });
@@ -218,37 +284,90 @@ export default function Messages(p: Props) {
     setPicker(picker === id ? "" : id);
     setQuery("");
   }
+  function popup(label: string, id: string, m?: SlackMessage) {
+    return (
+      <Picker
+        label={label}
+        open={picker === id}
+        onOpenChange={(open) => {
+          setPicker((current) => (open ? id : current === id ? "" : current));
+          setQuery("");
+        }}
+      >
+        {picker === id && menu(m)}
+      </Picker>
+    );
+  }
   function menu(m?: SlackMessage) {
     const people = picker === "mention";
-    const values = people
-      ? Object.entries(p.users)
-      : [...new Set([...Object.keys(p.emoji), ...standard.keys()])].map(
-          (name) => [name, name] as const,
-        );
+    const term = query.trim().toLowerCase().replace(/^:|:$/g, "");
+    const names = (list: string[]) =>
+      list.filter((n) => n.toLowerCase().includes(term)).slice(0, 80);
+    const groups = people
+      ? [
+          {
+            title: "People",
+            ids: Object.keys(p.users)
+              .filter((u) => p.users[u].toLowerCase().includes(term))
+              .slice(0, 80),
+          },
+        ]
+      : [
+          {
+            title: "Emoji",
+            ids: names([
+              ...new Set([
+                "+1",
+                "heart",
+                "eyes",
+                "tada",
+                "rocket",
+                "white_check_mark",
+                "smile",
+                "joy",
+                ...standard.keys(),
+              ]),
+            ]),
+          },
+          { title: "Workspace", ids: names(Object.keys(p.emoji)) },
+        ];
     return (
-      <div className="sl-menu">
+      <div className="sl-menu" data-people={people}>
         <input
           autoFocus
+          aria-label={people ? "Find a person" : "Find emoji"}
           placeholder={people ? "Find a person" : "Find emoji"}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <div>
-          {values
-            .filter(([, name]) => name.toLowerCase().includes(query.toLowerCase()))
-            .slice(0, 100)
-            .map(([id, name]) => (
-              <button
-                key={id}
-                title={name}
-                onClick={() =>
-                  people ? insert("<@" + id + "> ") : m ? react(m, id) : insert(":" + id + ":")
-                }
-              >
-                {people ? name : emoji(name)}
-              </button>
-            ))}
-        </div>
+        {groups.map(
+          (g) =>
+            g.ids.length > 0 && (
+              <section key={g.title}>
+                <strong>{g.title}</strong>
+                <div>
+                  {g.ids.map((id) => (
+                    <button
+                      type="button"
+                      key={id}
+                      aria-label={people ? p.users[id] : id}
+                      title={people ? p.users[id] : id}
+                      onClick={() =>
+                        people
+                          ? insert("<@" + id + "> ")
+                          : m
+                            ? react(m, id)
+                            : insert(":" + id + ":")
+                      }
+                    >
+                      {people ? p.users[id] : emoji(id)}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ),
+        )}
+        {groups.every((g) => !g.ids.length) && <p>No matches</p>}
       </div>
     );
   }
@@ -256,6 +375,7 @@ export default function Messages(p: Props) {
   return (
     <div className="sl-messages">
       <History
+        match={p.match}
         messages={p.messages}
         unread={p.unread}
         renderRow={(m) => {
@@ -265,6 +385,7 @@ export default function Messages(p: Props) {
             <article
               key={m.ts}
               ref={(el) => p.observe(el, m.ts)}
+              data-match={m.ts === p.match}
               data-own={m.user === p.viewer}
               data-unread={p.unread(m.ts)}
               className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
@@ -289,26 +410,37 @@ export default function Messages(p: Props) {
               <div className="sl-body">
                 {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
               </div>
-              {m.files?.map((f, i) => (
-                <div key={i}>{link(f.permalink, f.name)}</div>
-              ))}
+              {m.files?.map((f, i) =>
+                f.id && f.mimetype?.startsWith("image/") ? (
+                  <Picture key={f.id} file={f} channel={channel} ts={m.ts} api={p.api} />
+                ) : (
+                  <div key={i}>{link(f.permalink, f.name)}</div>
+                ),
+              )}
               {m.attachments?.map((a, i) => (
                 <blockquote key={i}>
                   {link(a.title_link ?? a.from_url ?? a.original_url, a.title)}
                   <div>{fallback(a.text ?? a.fallback ?? "")}</div>
                 </blockquote>
               ))}
+              {!!m.reactions?.length && (
+                <div className="sl-reactions" role="group" aria-label="Reactions">
+                  {m.reactions?.map((r) => (
+                    <button
+                      key={r.name}
+                      disabled={busy}
+                      aria-label={r.name + " · " + r.count}
+                      title={(r.users ?? []).map((id) => p.users[id] ?? id).join(", ") || r.name}
+                      aria-pressed={r.users?.includes(p.viewer) ?? false}
+                      onClick={() => react(m, r.name)}
+                    >
+                      {emoji(r.name)} {r.count}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="sl-actions">
-                {m.reactions?.map((r) => (
-                  <button
-                    key={r.name}
-                    aria-pressed={r.users.includes(p.viewer)}
-                    onClick={() => react(m, r.name)}
-                  >
-                    {emoji(r.name)} {r.count}
-                  </button>
-                ))}
-                <Action label="React" onClick={() => toggle(m.ts)} />
+                {popup("React", m.ts, m)}
                 <Action
                   label="Reply in thread"
                   disabled={!!edit}
@@ -338,7 +470,7 @@ export default function Messages(p: Props) {
                 )}
                 <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
               </div>
-              {picker === m.ts && menu(m)}
+
               {picker === "f" + m.ts && (
                 <div className="sl-actions">
                   <select
@@ -384,15 +516,15 @@ export default function Messages(p: Props) {
             <Action label="Cancel" onClick={() => (edit ? reset() : setThread(undefined))} />
           </div>
         )}
-        {(picker === "emoji" || picker === "mention") && menu()}
+
         <div className="sl-actions">
           <Action label="Bold" onClick={() => insert("**", "**")} />
           <Action label="Italic" onClick={() => insert("_", "_")} />
           <Action label="Strike" onClick={() => insert("~~", "~~")} />
           <Action label="Code" onClick={() => insert("`", "`")} />
           <Action label="Link" onClick={() => insert("[", "](https://)")} />
-          <Action label="Mention" onClick={() => toggle("mention")} />
-          <Action label="Emoji" onClick={() => toggle("emoji")} />
+          {popup("Mention", "mention")}
+          {popup("Emoji", "emoji")}
         </div>
         <Editor
           editorRef={input}

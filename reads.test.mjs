@@ -55,3 +55,15 @@ test("unknown Slack read cursors do not flood the inbox or advance Slack", () =>
     assert.equal(result.advance.size, 0);
   }
 });
+
+test("Slack unread-ignore notices stay settled without hiding replies or manual marks", () => {
+  const notice = { ts: "10", user: "USLACKBOT", subtype: "tabbed_canvas_updated_unread_ignore" };
+  const reply = { ts: "11", thread_ts: "10", user: "A" };
+  assert.equal(plan({}, { messages: [notice] }).unread.get("C").size, 0);
+  assert.deepEqual([...plan({}, { messages: [notice, reply] }).unread.get("C")], ["11"]);
+  assert.deepEqual([...plan({ 10: "unread" }, { messages: [notice] }).unread.get("C")], ["10"]);
+  assert.equal(
+    plan({}, { messages: [{ ...notice, subtype: "bot_message" }] }).unread.get("C").size,
+    1,
+  );
+});

@@ -74,3 +74,6 @@
 .slack-row[aria-current="true"] {
   background: var(--accent);
 }
+.slack-pane.sl-interleaved {
+  padding-block: 0;
+}
