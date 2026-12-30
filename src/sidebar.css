@@ -122,7 +122,7 @@
 .sl-thread[data-settled="true"] .sl-title {
   font-weight: 400;
 }
-.sl-thread[data-settled="true"]:not(:hover, :focus-within, [data-active="true"]) .sl-title {
+.sl-thread[data-settled="true"]:not(:hover, :has(:focus-visible)) .sl-title {
   color: var(--color-secondary-label, var(--muted-foreground));
 }
 .sl-row-actions {
@@ -131,37 +131,30 @@
   inset-inline-end: var(--sidebar-row-content-inset, 0.625rem);
   height: 1.25rem;
   display: flex;
-  align-items: center;
+  align-items: stretch;
 }
 .sl-thread:has(.sl-row-actions > :nth-child(2)) {
-  --sl-action-width: 3.5rem;
+  --sl-action-width: 6.25rem;
 }
 .sl-thread:has(.sl-row-actions) .sl-line:first-child {
   padding-inline-end: var(--sl-action-width, 1.75rem);
 }
-.sl-thread:has(.sl-row-actions) .sl-line:first-child .sl-time {
-  margin-inline-end: calc(-1 * var(--sl-action-width, 1.75rem));
-}
-.sl-thread:has(.sl-row-actions[data-status="true"]) .sl-time {
-  margin-inline-end: 0 !important;
-}
 @media (hover: hover) and (pointer: fine) {
-  .sl-thread:not(:hover, :focus-within, :has([aria-expanded="true"]))
-    .sl-row-actions[data-status="false"] {
-    opacity: 0;
-    pointer-events: none;
+  .sl-thread:not(:hover, :has(.sl-row-actions :is(:focus-visible, [aria-expanded="true"]))) {
+    & .sl-row-actions {
+      opacity: 0;
+      pointer-events: none;
+    }
+    & .sl-line:first-child {
+      padding-inline-end: 0;
+    }
   }
-  .sl-thread:is(:hover, :focus-within, :has([aria-expanded="true"])):has(
-      .sl-row-actions[data-status="false"]
+  .sl-thread:is(:hover, :has(.sl-row-actions :is(:focus-visible, [aria-expanded="true"]))):has(
+      .sl-row-actions
     )
     .sl-line:first-child
-    .sl-time {
-    opacity: 0;
-  }
-}
-@media (hover: none), (pointer: coarse) {
-  .sl-thread:has(.sl-row-actions) .sl-line:first-child .sl-time {
-    margin-inline-end: 0;
+    .sl-item[data-part="time"] {
+    display: none;
   }
 }
 .sl-progress {

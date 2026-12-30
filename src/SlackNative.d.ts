@@ -50,6 +50,7 @@ export const ConversationRow: ComponentType<{
   avatar?: ReactNode;
   muted?: boolean;
   replyCount?: number;
+  settle?: () => void;
   active?: boolean;
   settled?: boolean;
   open: () => void;

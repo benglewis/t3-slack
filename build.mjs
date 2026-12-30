@@ -97,7 +97,7 @@ await build({
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
+  'import type {ReactNode} from "react"; export function useSlackTimestampLinks():{connected:boolean;enabled:boolean;setEnabled:((enabled:boolean)=>void)|undefined}; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
 );
 writeFileSync(file, sidebar);
 writeFileSync(
@@ -183,4 +183,39 @@ function ComposerMentionNodeView(props: NodeViewProps) {
 function FileMentionNodeView({ node }: NodeViewProps) {`,
   );
   writeFileSync(composer, code);
+}
+
+const search = resolve(dir, "settings/settingsSearch.ts");
+code = readFileSync(search, "utf8");
+if (!code.includes('"slack-timestamp-links"')) {
+  const anchor = '    id: "time-format",';
+  insert(
+    anchor,
+    `    id: "slack-timestamp-links",
+    title: msg("Slack timestamp links"),
+    to: "/settings/general",
+    searchTerms: [msg("open Slack messages timestamp links desktop app")],
+  },
+  {
+${anchor}`,
+  );
+  writeFileSync(search, code);
+}
+const panels = resolve(dir, "settings/SettingsPanels.tsx");
+code = readFileSync(panels, "utf8");
+if (!code.includes("useSlackTimestampLinks(")) {
+  const general = "export function GeneralSettingsPanel() {";
+  insert(general, general + "\n  const slackLinks=useSlackTimestampLinks();");
+  const time = '        <SettingsRow\n          {...setting("time-format")}';
+  insert(
+    time,
+    `        <SettingsRow
+          {...setting("slack-timestamp-links")}
+          devicePreference
+          description={slackLinks.connected ? "Open messages in the Slack app when you click a timestamp." : "Connect Slack to configure timestamp links."}
+          control={<Switch aria-label="Slack timestamp links" disabled={!slackLinks.connected} checked={slackLinks.enabled} onCheckedChange={slackLinks.setEnabled} />}
+        />
+${time}`,
+  );
+  writeFileSync(panels, 'import {useSlackTimestampLinks} from "../SlackInbox.js";\n' + code);
 }

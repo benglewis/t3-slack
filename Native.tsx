@@ -9,7 +9,6 @@ import {
   ArrowUp,
   AtSign,
   Bold,
-  Clock,
   CalendarClock,
   Check,
   Code,
@@ -37,17 +36,7 @@ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "./composerContextPresentation";
 export { SidebarInset } from "./ui/sidebar";
 export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowParts";
 
-function DisabledClock(props) {
-  return (
-    <Clock {...props}>
-      <path d="M2 2l20 20" />
-    </Clock>
-  );
-}
-
 const icons = {
-  "Disable timestamp links to Slack": Clock,
-  "Enable timestamp links to Slack": DisabledClock,
   "Mute in T3": Bell,
   "Unmute in T3": BellOff,
   Back: ArrowLeft,
@@ -216,6 +205,7 @@ export function ConversationRow({
   avatar,
   muted,
   replyCount,
+  settle,
   active,
   settled,
   open,
@@ -277,6 +267,23 @@ export function ConversationRow({
       {children && (
         <div className="sl-row-actions" data-status={!!status}>
           {children}
+          {settle && (
+            <SharedTooltipTrigger
+              side="right"
+              label="Settle thread"
+              render={
+                <button
+                  type="button"
+                  aria-label="Settle thread"
+                  onClick={settle}
+                  className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                />
+              }
+            >
+              <Check className="size-3.5" />
+              Settle
+            </SharedTooltipTrigger>
+          )}
         </div>
       )}
     </div>

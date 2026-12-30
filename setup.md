@@ -83,4 +83,4 @@ Drafts stay on the companion machine in `~/.local/share/t3-slack/drafts`, encryp
 
 ### Open a message in Slack
 
-Click a message timestamp to open it in the Slack app on the companion machine. The clock button in any Slack conversation header toggles timestamp links for your account on this device. Links start enabled. If the companion cannot launch Slack, T3 requests the message’s web permalink.
+Click a message timestamp to open it in the Slack app on the companion machine. Use **Settings → General → Slack timestamp links** to toggle this for your account on this device. Links start enabled. If the companion cannot launch Slack, T3 requests the message’s web permalink.

@@ -357,11 +357,13 @@ function useInbox() {
     snapshot,
     error: error || reads.syncError || snapshot?.errors?.[0],
     reads,
+    isRead: (row: ReturnType<typeof rows>[number] | undefined) =>
+      !!row && !row.messages.some((m) => reads.unread(row.channel.id, m.ts)),
     all,
     prefs,
     vips,
     timestampLinks,
-    toggleTimestampLinks: () => persist(prefs, ids, mutedIds, !timestampLinks),
+    setTimestampLinks: (enabled: boolean) => persist(prefs, ids, mutedIds, enabled),
     settle(row: ReturnType<typeof rows>[number]) {
       reads.settle(row.channel.id, row.messages);
       for (const [id, value] of Object.entries(reminders.saved)) {
@@ -391,6 +393,14 @@ function useInbox() {
   };
 }
 const Context = createContext<ReturnType<typeof useInbox> | null>(null);
+export function useSlackTimestampLinks() {
+  const state = useContext(Context);
+  return {
+    connected: !!state?.snapshot,
+    enabled: state?.timestampLinks ?? true,
+    setEnabled: state?.setTimestampLinks,
+  };
+}
 export function SlackProvider({ children }: { children: ReactNode }) {
   const state = useInbox();
   return <Context.Provider value={state}>{children}</Context.Provider>;
@@ -418,15 +428,6 @@ export function SlackContent({ children }: { children: ReactNode }) {
               <span className="sl-header-title">{row.title}</span>
             )}
             <Action label="Settle thread" onClick={() => state.settle(row)} />
-            <Action
-              label={
-                state.timestampLinks
-                  ? "Disable timestamp links to Slack"
-                  : "Enable timestamp links to Slack"
-              }
-              aria-pressed={state.timestampLinks}
-              onClick={state.toggleTimestampLinks}
-            />
             <Action
               label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
               aria-pressed={state.muted.has(row.channel.id)}
@@ -516,7 +517,7 @@ function ReminderRow({
   value: Reminder;
   awake?: boolean;
 }) {
-  const { snapshot, api, refresh, select, all, settle } = useContext(Context)!;
+  const { snapshot, api, refresh, select, all, settle, isRead } = useContext(Context)!;
   const row = findMessageRow(all, value.channel, value.ts);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -539,14 +540,15 @@ function ReminderRow({
   }
   return (
     <ConversationRow
+      settled={isRead(row)}
       name={room?.name ?? "Slack"}
       direct={!!room?.direct}
       preview={error || displayNames(message?.text || "Open Slack message", snapshot?.users ?? {})}
       status={awake ? "Woke" : new Date(value.until).toLocaleString()}
+      settle={awake && row ? () => settle(row) : undefined}
       disabled={busy || !room}
       open={() => void open()}
     >
-      {awake && row && <Action label="Settle thread" onClick={() => settle(row)} />}
       <ReminderButton id={id} target={value} />
     </ConversationRow>
   );
@@ -620,6 +622,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
     snapshot,
     error,
     reads,
+    isRead,
     all,
     prefs,
     vips,
@@ -842,7 +845,8 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
               <ConversationRow
                 key={"slack:" + row.id}
                 active={selected === row.id}
-                settled={!regular}
+                settle={regular ? () => settle(row) : undefined}
+                settled={isRead(row)}
                 name={row.channel.name}
                 direct={row.channel.direct}
                 avatar={
@@ -879,7 +883,6 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                     void loadHistory(row.channel.id, row.threadRoot);
                 }}
               >
-                {regular && <Action label="Settle thread" onClick={() => settle(row)} />}
                 <ReminderButton id={row.id} target={target(row.channel.id, row.messages.at(-1)!)} />
               </ConversationRow>,
             ],
@@ -1020,7 +1023,7 @@ export function useSlackPalette(query: string): PaletteResult[] {
   return results;
 }
 export function SlackSearch({ query, clear }: { query: string; clear: () => void }) {
-  const { snapshot, all, api, select, refresh } = useContext(Context)!;
+  const { snapshot, all, api, select, refresh, isRead } = useContext(Context)!;
   const [remote, setRemote] = useState<Hit[]>([]);
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -1067,6 +1070,7 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
           const room = channels.get(hit.channel)!;
           return (
             <ConversationRow
+              settled={isRead(all.find((row) => row.id === id))}
               name={room.name}
               direct={room.direct}
               preview={displayNames(hit.text, snapshot.users)}
