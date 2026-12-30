@@ -119,3 +119,15 @@ export function visibleUnread(
 ) {
   return unread && (!muted || ids.includes(viewer));
 }
+
+export function syncedSend(
+  send: { client_msg_id: string; channel: string; confirmed?: string },
+  channels: readonly { id: string; messages: readonly { ts: string; client_msg_id?: string }[] }[],
+) {
+  return (
+    channels
+      .find((c) => c.id === send.channel)
+      ?.messages.some((m) => m.ts === send.confirmed || m.client_msg_id === send.client_msg_id) ??
+    false
+  );
+}

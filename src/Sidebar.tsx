@@ -24,6 +24,7 @@ import {
 import Messages, { type SlackMessage } from "./Messages";
 import { useReads } from "./reads";
 import {
+  syncedSend,
   mentions,
   visibleUnread,
   groupPosts,
@@ -96,6 +97,59 @@ function rows(data: Snapshot) {
 function findMessageRow(all: ReturnType<typeof rows>, channel: string, ts: string) {
   return all.find((row) => row.channel.id === channel && row.messages.some((m) => m.ts === ts));
 }
+export type Outgoing = {
+  channel: string;
+  thread_ts?: string;
+  text: string;
+  blocks: NonNullable<SlackMessage["blocks"]>;
+  client_msg_id: string;
+  confirmed?: string;
+  failed?: boolean;
+};
+
+function useOutbox(
+  snapshot: Snapshot | null,
+  api: (method: string, params: object) => Promise<{ ts?: string }>,
+  refresh: () => void,
+) {
+  const account = JSON.stringify([snapshot?.team, snapshot?.viewer]);
+  const [owner, setOwner] = useState(account);
+  const [items, setItems] = useState<Outgoing[]>([]);
+  const pending = useMemo(
+    () =>
+      owner === account && snapshot
+        ? items.filter((item) => !syncedSend(item, snapshot.channels))
+        : [],
+    [account, owner, items, snapshot],
+  );
+  if (owner !== account) setOwner(account);
+  if (pending.length !== items.length) setItems(pending);
+
+  async function post(item: Outgoing) {
+    const { channel, thread_ts, text, blocks, client_msg_id } = item;
+    const body = { channel, thread_ts, text, blocks, client_msg_id };
+    const same = (entry: Outgoing) => entry.client_msg_id === client_msg_id;
+    setItems((list) =>
+      list.some(same) ? list.map((entry) => (same(entry) ? body : entry)) : [...list, body],
+    );
+    try {
+      const result = await api("chat.postMessage", body);
+      if (!result.ts) throw Error("Missing message timestamp");
+      setItems((list) =>
+        list.map((entry) => (same(entry) ? { ...body, confirmed: result.ts } : entry)),
+      );
+    } catch {
+      setItems((list) => list.map((entry) => (same(entry) ? { ...body, failed: true } : entry)));
+    }
+    refresh();
+  }
+  return {
+    pending,
+    post,
+    dismiss: (id: string) => setItems((list) => list.filter((item) => item.client_msg_id !== id)),
+  };
+}
+
 function useInbox() {
   const [token, setToken] = useState<Session | null>(null);
   const [connecting, setConnecting] = useState(true);
@@ -173,6 +227,7 @@ function useInbox() {
       clearTimeout(timer);
     };
   }, [api, version, token]);
+  const outbox = useOutbox(snapshot, api, refresh);
   const reads = useReads(snapshot, api);
   const all = useMemo(() => (snapshot ? rows(snapshot) : []), [snapshot]);
   const key = "slack.sidebar:" + snapshot?.team + ":" + snapshot?.viewer;
@@ -261,6 +316,7 @@ function useInbox() {
     loadHistory,
     historyError,
     token,
+    outbox,
     snapshot,
     error: error || reads.syncError || snapshot?.errors?.[0],
     reads,
@@ -327,6 +383,13 @@ export function SlackContent({ children }: { children: ReactNode }) {
         match={state.match?.ts}
         channel={row.channel}
         messages={row.messages}
+        post={state.outbox.post}
+        dismiss={state.outbox.dismiss}
+        pending={state.outbox.pending.filter(
+          (item) =>
+            item.channel === row.channel.id &&
+            (item.thread_ts ? row.messages.some((m) => m.ts === item.thread_ts) : !row.threadRoot),
+        )}
         team={snapshot.team}
         threadRoot={row.threadRoot}
         viewer={snapshot.viewer}

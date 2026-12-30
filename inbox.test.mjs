@@ -164,3 +164,13 @@ test("muted conversations surface only unread direct mentions, including nested 
   }
   assert.equal(visibleUnread(true, false, [], "me"), true);
 });
+
+import { syncedSend } from "./src/inbox.ts";
+test("outbox reconciles an early echo or confirmed timestamp only in its destination", () => {
+  const send = { channel: "C", client_msg_id: "one" };
+  const channels = [{ id: "C", messages: [{ ts: "1", client_msg_id: "one" }, { ts: "2" }] }];
+  assert.ok(syncedSend(send, channels));
+  assert.ok(syncedSend({ ...send, client_msg_id: "two", confirmed: "2" }, channels));
+  assert.equal(syncedSend({ ...send, channel: "D", confirmed: "1" }, channels), false);
+  assert.equal(syncedSend({ ...send, client_msg_id: "two" }, channels), false);
+});

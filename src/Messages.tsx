@@ -18,7 +18,9 @@ import data from "emoji-datasource/emoji.json";
 import { slackTarget, richText, markdown, linkLabel, type Part } from "./format";
 import "./messages.css";
 
+import type { Outgoing } from "./Sidebar";
 export interface SlackMessage {
+  client_msg_id?: string;
   user?: string;
   username?: string;
   text?: string;
@@ -42,6 +44,9 @@ export interface SlackMessage {
 }
 import { recentEmoji } from "./inbox";
 interface Props {
+  pending: Outgoing[];
+  post: (item: Outgoing) => Promise<void>;
+  dismiss: (id: string) => void;
   profiles?: Record<string, Profile>;
   avatars?: Record<string, string>;
   team: string;
@@ -324,7 +329,7 @@ export default function Messages(p: Props) {
     if (!result.ok) throw Error(result.error ?? "Slack request failed");
     return result;
   }
-  async function run(fn: () => Promise<void>) {
+  async function run(fn: () => Promise<void>, refresh = true) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -332,7 +337,7 @@ export default function Messages(p: Props) {
       await fn();
       setPicker("");
       setQuery("");
-      p.refresh();
+      if (refresh) p.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -360,9 +365,9 @@ export default function Messages(p: Props) {
           thread_ts: target,
           post_at: Math.floor(Date.parse(time) / 1000),
         });
-      else await call("chat.postMessage", { ...body, thread_ts: target });
+      else void p.post({ ...body, thread_ts: target, client_msg_id: crypto.randomUUID() });
       reset();
-    });
+    }, !!edit || !!time);
   }
   function react(m: SlackMessage, name: string) {
     const mine = m.reactions?.find((r) => r.name === name)?.users?.includes(p.viewer);
@@ -515,19 +520,27 @@ export default function Messages(p: Props) {
     <div className="sl-messages">
       <History
         match={p.match}
-        messages={p.messages}
-        unread={p.unread}
+        messages={
+          p.pending.length
+            ? [
+                ...p.messages,
+                ...p.pending.map((item) => ({ ...item, user: p.viewer, ts: item.client_msg_id })),
+              ]
+            : p.messages
+        }
+        unread={(ts) => !p.pending.some((item) => item.client_msg_id === ts) && p.unread(ts)}
         renderRow={(m) => {
+          const local = p.pending.find((item) => item.client_msg_id === m.ts);
           const cards = previews(m);
           const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
           const rich = m.blocks?.filter((b) => b.type === "rich_text");
           return (
             <article
               key={m.ts}
-              ref={(el) => p.observe(el, m.ts)}
+              ref={local ? undefined : (el) => p.observe(el, m.ts)}
               data-match={m.ts === p.match}
               data-own={m.user === p.viewer}
-              data-unread={p.unread(m.ts)}
+              data-unread={!local && p.unread(m.ts)}
               className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
             >
               <header>
@@ -543,7 +556,7 @@ export default function Messages(p: Props) {
                   toggle={() => m.user && p.toggleVip(m.user)}
                   emoji={emoji}
                 />
-                {p.unread(m.ts) && <span className="sl-unread">Unread</span>}
+                {!local && p.unread(m.ts) && <span className="sl-unread">Unread</span>}
               </header>
               <div className="sl-body">
                 {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
@@ -590,34 +603,53 @@ export default function Messages(p: Props) {
                   ))}
                 </div>
               )}
-              <div className="sl-actions">
-                <SlackTimestamp createdAt={new Date(Number(m.ts) * 1000).toISOString()} />
+              {local ? (
+                <div className="sl-actions" role="status">
+                  {local.failed ? (
+                    <>
+                      <span>Delivery unconfirmed</span>
+                      <Action label="Retry send" onClick={() => void p.post(local)} />
+                      <Action
+                        label="Dismiss message"
+                        onClick={() => p.dismiss(local.client_msg_id)}
+                      />
+                    </>
+                  ) : local.confirmed ? (
+                    "Sent"
+                  ) : (
+                    "Sending…"
+                  )}
+                </div>
+              ) : (
+                <div className="sl-actions">
+                  <SlackTimestamp createdAt={new Date(Number(m.ts) * 1000).toISOString()} />
 
-                {popup("React", m.ts, m)}
-                <Action
-                  label="Reply in thread"
-                  disabled={!!edit}
-                  onClick={() => {
-                    setThread(m.thread_ts ?? m.ts);
-                    input.current?.focus();
-                  }}
-                />
-                {popup("Forward", "f" + m.ts, m)}
-                {m.user === p.viewer && (
+                  {popup("React", m.ts, m)}
                   <Action
-                    label="Edit"
-                    disabled={!!draft || busy}
+                    label="Reply in thread"
+                    disabled={!!edit}
                     onClick={() => {
-                      setEdit(m.ts);
-                      beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
-                      setTime("");
+                      setThread(m.thread_ts ?? m.ts);
                       input.current?.focus();
                     }}
                   />
-                )}
-                {p.reminder(m)}
-                <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
-              </div>
+                  {popup("Forward", "f" + m.ts, m)}
+                  {m.user === p.viewer && (
+                    <Action
+                      label="Edit"
+                      disabled={!!draft || busy}
+                      onClick={() => {
+                        setEdit(m.ts);
+                        beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
+                        setTime("");
+                        input.current?.focus();
+                      }}
+                    />
+                  )}
+                  {p.reminder(m)}
+                  <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
+                </div>
+              )}
             </article>
           );
         }}

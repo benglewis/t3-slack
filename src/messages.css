@@ -269,7 +269,7 @@
 @media (hover: hover) and (pointer: fine) {
   .sl-messages
     article:not(:hover, :focus-within, :has([aria-expanded="true"], [aria-describedby]))
-    .sl-actions {
+    .sl-actions:not([role="status"]) {
     opacity: 0;
     pointer-events: none;
   }

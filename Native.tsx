@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useRouter, useLocation } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import {
+  RotateCw,
   Bell,
   BellOff,
   ArrowLeft,
@@ -41,6 +42,8 @@ const icons = {
   Back: ArrowLeft,
   "Load older messages": HistoryIcon,
   Send: ArrowUp,
+  "Retry send": RotateCw,
+  "Dismiss message": X,
   Mention: AtSign,
   Bold,
   Schedule: CalendarClock,
