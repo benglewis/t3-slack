@@ -17,7 +17,7 @@ npm run build
 echo "$PWD/.t3code/apps/web/dist"
 ```
 
-Save drafts. In T3 Code choose **View → Use Custom Frontend…**, select the printed folder and choose **Trust and Use** after reviewing the code. The frontend runs with the desktop app’s permissions. To revert, choose **Use bundled frontend**. [Connect your Slack workspace](setup.md) and paste the companion pairing code in the sidebar. Pair again after a reload.
+Save drafts. In T3 Code choose **View → Use Custom Frontend…**, select the printed folder and choose **Trust and Use** after reviewing the code. The frontend runs with the desktop app’s permissions. To revert, choose **Use bundled frontend**. [Connect your Slack workspace](setup.md) and paste the companion pairing code in the sidebar. Refreshes reconnect automatically. Choose **Remember this device** before pairing to stay connected across restarts for 30 days.
 
 ## Using the inbox
 

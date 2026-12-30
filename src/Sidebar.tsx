@@ -1,3 +1,4 @@
+import { restore, request, forget, pair, type Session } from "./session";
 import {
   createContext,
   isValidElement,
@@ -80,7 +81,8 @@ function findMessageRow(all: ReturnType<typeof rows>, channel: string, ts: strin
   return all.find((row) => row.channel.id === channel && row.messages.some((m) => m.ts === ts));
 }
 function useInbox() {
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState<Session | null>(null);
+  const [connecting, setConnecting] = useState(true);
   const [snapshot, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
   const { selected, match, select } = useNavigation(
@@ -90,12 +92,15 @@ function useInbox() {
   const refresh = useCallback(() => bump((n) => n + 1), []);
   const api = useCallback(
     async (method: string, params: object) => {
-      const res = await fetch("http://127.0.0.1:47477/api", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-        body: JSON.stringify({ method, params }),
-        signal: AbortSignal.timeout(30000),
-      });
+      if (!token) throw Error("Pair Slack first");
+      const res = await request(token, method, params);
+      if (res.status === 401) {
+        await forget(token);
+        setToken((current) => (current === token ? null : current));
+        setData(null);
+        setError("Slack session expired. Pair again.");
+        throw Error("Session expired");
+      }
       if (method === "image" && res.ok && res.headers.get("Content-Type")?.startsWith("image/"))
         return { ok: true, image: await res.blob() };
       const result = await res.json();
@@ -182,15 +187,48 @@ function useInbox() {
       setFetching("");
     }
   }
-  function connect(value: string) {
-    setData(null);
+  useEffect(() => {
+    let active = true;
+    restore()
+      .then((session) => {
+        if (active) setToken(session);
+      })
+      .catch(() => {
+        if (active) setError("Could not restore Slack session.");
+      })
+      .finally(() => {
+        if (active) setConnecting(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  async function connect(value: string, remember = false) {
+    setConnecting(true);
     setError("");
-    setToken(value);
-    refresh();
+    try {
+      if (value) {
+        const next = await pair(value, remember);
+        setData(null);
+        setToken(next);
+      } else if (token) {
+        const result = await request(token, "disconnect", {});
+        if (result.status !== 401 && (!result.ok || !(await result.json()).ok))
+          throw Error("Disconnect failed");
+        await forget(token);
+        setData(null);
+        setToken(null);
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setConnecting(false);
+    }
   }
   return {
     reminders,
     connect,
+    connecting,
     fetching,
     loadHistory,
     historyError,
@@ -397,6 +435,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
   const {
     reminders,
     connect,
+    connecting,
     token,
     snapshot,
     error,
@@ -418,23 +457,31 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       <>
         {regular ? (
           <div className="slack-pane">
-            {token && !error ? (
+            {connecting || (token && !error) ? (
               "Connecting to Slack…"
+            ) : token ? (
+              <Action label="Disconnect Slack" onClick={() => void connect("")} />
             ) : (
               <form
+                style={{ flexWrap: "wrap" }}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  connect(String(new FormData(e.currentTarget).get("code")).trim());
+                  const data = new FormData(e.currentTarget);
+                  void connect(String(data.get("code")).trim(), data.has("remember"));
                 }}
               >
                 <input
                   type="password"
                   name="code"
+                  autoComplete="off"
                   placeholder="Slack pairing code"
                   aria-label="Slack pairing code"
                   required
                 />
                 <Action label="Connect" type="submit" />
+                <label style={{ width: "100%" }}>
+                  <input type="checkbox" name="remember" /> Remember this device
+                </label>
               </form>
             )}
             {error && <p role="alert">{error}</p>}

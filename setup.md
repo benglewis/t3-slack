@@ -18,7 +18,7 @@ node service.mjs install
 node service.mjs pair
 ```
 
-Paste the pairing code into the trusted frontend and choose **Connect**. You can close the terminal. The code grants access to messages and actions. Keep it private. Retrieve it via `node service.mjs pair` after reloading T3. The service shares it through a user-only local socket. Each restart generates a new code.
+Paste the pairing code into the trusted frontend and choose **Connect**. You can close the terminal. The code grants access to messages and actions. Keep it private. Retrieve it with `node service.mjs pair` when prompted. The service shares it through a user-only local socket. Each restart generates a new code.
 
 | Command | Purpose |
 | --- | --- |
@@ -59,3 +59,11 @@ The companion refreshes membership, users and custom emoji every five minutes wh
 For an existing install, open your app at [Slack Apps](https://api.slack.com/apps). Under **OAuth & Permissions → User Token Scopes**, add `files:read`, `reactions:read` and `search:read` and reinstall the app. These allow previews of files you can access, refreshing reactions, and searching your Slack history. If Slack issues a replacement user token, run `node service.mjs token` and paste it at the hidden prompt. Run `node service.mjs update` and then `node service.mjs pair` to connect the updated companion.
 
 Slack image uploads load as their rows enter view. The companion requests a thumbnail when available. Unavailable previews and files over the 8 MiB preview limit fall back to a link.
+
+### Stay connected
+
+Update both the companion and frontend before pairing. Enter the code once. The default session survives refreshes in this window for up to 24 hours and ends when the companion restarts. The frontend stores a temporary session credential in session storage.
+
+Check **Remember this device** before connecting to stay signed in across T3 and companion restarts for 30 days. The frontend stores a non-exportable signing key in IndexedDB. The companion stores public keys and expiry dates in `~/.local/share/t3-slack/devices.json`, bound to the Slack token. Replacing the token requires pairing again. Neither option saves your pairing code.
+
+Use **Disconnect Slack** while the companion is online to revoke the session and remove its local credential. Disconnect before switching to another custom frontend. Code running under the same T3 origin can use the stored credential, so only remember trusted profiles. To revoke every remembered device, stop the companion, remove `~/.local/share/t3-slack/devices.json` and start it again.

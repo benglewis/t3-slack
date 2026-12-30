@@ -113,7 +113,9 @@ export async function waitForPairing(path, connect = connectPairingSocket, pause
       return await connect(path);
     } catch (error) {
       if (attempt >= 40 || !["ENOENT", "ECONNREFUSED"].includes(error.code)) {
-        throw Error("Pairing unavailable. Run node service.mjs status and check that the secret store is unlocked.");
+        throw Error(
+          "Pairing unavailable. Run node service.mjs status and check that the secret store is unlocked.",
+        );
       }
       await pause(250);
     }
@@ -162,7 +164,7 @@ async function main(action) {
     }
     if (action === "install") secret(cfg, "store");
     else if (!fs.existsSync(file)) throw Error("Run install first.");
-    for (const name of ["service.mjs", "server.mjs"]) {
+    for (const name of ["service.mjs", "server.mjs", "sessions.mjs"]) {
       fs.copyFileSync(path.join(import.meta.dirname, name), path.join(dir, name));
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -218,7 +220,14 @@ async function main(action) {
         if (!mac) ctl("daemon-reload");
       }
       if (process.argv[3] === "--forget") secret(cfg, "forget");
-      for (const name of ["keychain", "service.mjs", "server.mjs", "pair.sock"]) {
+      for (const name of [
+        "keychain",
+        "service.mjs",
+        "server.mjs",
+        "sessions.mjs",
+        "devices.json",
+        "pair.sock",
+      ]) {
         fs.rmSync(path.join(dir, name), { force: true });
       }
       break;

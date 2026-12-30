@@ -1,3 +1,6 @@
+import { sessions } from "./sessions.mjs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -454,7 +457,7 @@ export function companion(call) {
   };
 }
 
-export function handler(dispatch, code) {
+export function handler(dispatch, code, registry = sessions(null, code)) {
   return async (req, res) => {
     // T3 Desktop strips its synthetic Origin before sending requests to loopback.
     const origin = req.headers.origin ?? "t3code://app";
@@ -473,7 +476,11 @@ export function handler(dispatch, code) {
     res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
     res.setHeader("Access-Control-Allow-Methods", "POST");
     if (req.method === "OPTIONS") return res.writeHead(204).end();
-    if (req.method !== "POST" || req.headers.authorization !== "Bearer " + code)
+    const auth = req.headers.authorization ?? "";
+    const paired = auth === "Bearer " + code;
+    if (req.method === "POST" && auth === "Session bootstrap")
+      return res.end(JSON.stringify({ ok: true, epoch: registry.epoch }));
+    if (req.method !== "POST" || (!paired && !auth.startsWith("Session ")))
       return fail(401, "invalid_pairing_code");
     try {
       let body = "";
@@ -482,7 +489,17 @@ export function handler(dispatch, code) {
         body += chunk;
         if (body.length > 1000000) return fail(413, "too_large");
       }
+      const session = paired ? null : registry.authorize(origin, auth, body);
+      if (!paired && !session) return fail(401, "invalid_session");
       const { method, params } = JSON.parse(body);
+      if (method === "pair") {
+        if (!paired) return fail(403, "pairing_required");
+        return res.end(JSON.stringify(registry.pair(origin, params.key)));
+      }
+      if (method === "disconnect" && session) {
+        registry.revoke(session);
+        return res.end(JSON.stringify({ ok: true }));
+      }
       const result = await dispatch(method, params);
       if (method === "image") {
         res.setHeader("Content-Type", result.type);
@@ -499,7 +516,13 @@ export function handler(dispatch, code) {
 export function start(token, paired) {
   if (!token?.startsWith("xoxp-")) throw Error("Set SLACK_USER_TOKEN to a Slack user token");
   const code = randomBytes(24).toString("base64url");
-  createServer(handler(companion(slackClient(token)), code)).listen(47477, "127.0.0.1", () => {
+  createServer(
+    handler(
+      companion(slackClient(token)),
+      code,
+      sessions(join(homedir(), ".local/share/t3-slack/devices.json"), token),
+    ),
+  ).listen(47477, "127.0.0.1", () => {
     paired(code);
   });
 }

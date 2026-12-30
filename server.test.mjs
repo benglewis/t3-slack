@@ -368,3 +368,52 @@ test("search runs on request, opens the parent of a match and refreshes reaction
   assert.equal(channels[0].messages[1].reactions[0].count, 2);
   assert.ok(!calls.includes("conversations.mark"));
 });
+
+import { sessions } from "./sessions.mjs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { request as sessionRequest } from "./src/session.ts";
+test("remembered device signs requests across restarts, revokes and expires", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-device-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "devices.json");
+  let now = Date.now();
+  const load = () => sessions(file, "test-account", () => now);
+  let registry = load();
+  const origin = "t3code://app";
+  const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
+    "sign",
+    "verify",
+  ]);
+  const key = Buffer.from(await crypto.subtle.exportKey("spki", keys.publicKey)).toString("base64");
+  const { id } = registry.pair(origin, key);
+  const temporary = registry.pair(origin);
+  assert.equal(registry.authorize(origin, "Session " + temporary.id, ""), temporary.id);
+  assert.ok(!readFileSync(file, "utf8").includes(temporary.id));
+  let auth, body;
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    if (opts.headers.Authorization === "Session bootstrap")
+      return Response.json({ epoch: registry.epoch });
+    auth = opts.headers.Authorization;
+    body = opts.body;
+    return new Response(null, { status: registry.authorize(origin, auth, body) ? 200 : 401 });
+  });
+  const call = () => sessionRequest({ id, key: keys.privateKey }, "snapshot", {});
+  assert.equal((await call()).status, 200);
+  assert.equal(registry.authorize(origin, auth, body), undefined);
+  registry = load();
+  assert.equal(registry.authorize(origin, auth, body), undefined);
+  assert.equal(registry.authorize(origin, "Session " + temporary.id, ""), undefined);
+  assert.equal((await call()).status, 200);
+  registry = sessions(file, "other-account");
+  assert.equal((await call()).status, 401);
+  now += 31 * 86400000;
+  registry = load();
+  assert.equal((await call()).status, 401);
+  now = Date.now();
+  registry = load();
+  registry.revoke(id);
+  registry = load();
+  assert.equal((await call()).status, 401);
+});

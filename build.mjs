@@ -30,8 +30,8 @@ code = code
   .replace('{settledShelfExpanded && <SlackPane pane="settled" />}', "");
 if (!code.includes("<SlackSearch ")) {
   insert(
-    "{isSearchingThreads ? (\n              threadSearchResults",
-    "{isSearchingThreads && <SlackSearch key={threadSearchQuery} query={threadSearchQuery} clear={clearThreadSearch}/>}{isSearchingThreads ? (\n              threadSearchResults",
+    "{isSearchingThreads ? (",
+    "{isSearchingThreads && <SlackSearch key={threadSearchQuery} query={threadSearchQuery} clear={clearThreadSearch}/>}{isSearchingThreads ? (",
   );
   code = code.replace("No threads found", "No agent threads found");
 }
