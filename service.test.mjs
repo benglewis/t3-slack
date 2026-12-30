@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { config, secret } from "./service.mjs";
+
+for (const platform of ["linux", "darwin"]) {
+  const mac = platform === "darwin";
+  const cfg = config(platform, "/home/A & B", "/opt/Node 24/bin/node", "/custom");
+  test(platform + " uses installed paths without embedding the secret", () => {
+    assert.ok(
+      cfg.file.startsWith(mac ? "/home/A & B/Library/LaunchAgents/" : "/custom/systemd/user/"),
+    );
+    assert.match(cfg.definition, mac ? /A &amp; B/ : /"\/opt\/Node 24\/bin\/node"/);
+    assert.match(cfg.definition, /\.local\/share\/t3-slack\/service.mjs/);
+    assert.doesNotMatch(cfg.definition, /SLACK_USER_TOKEN|xoxp-/);
+  });
+
+  test(platform + " stores via stdin and reads the same entry", () => {
+    const token = "xoxp-test-only";
+    const calls = [];
+    function run(cmd, args, options) {
+      assert.ok(!args.join(" ").includes(token));
+      if (cmd === "/bin/bash") return { status: 0, stdout: Buffer.from(token) };
+      calls.push([cmd, args, options.input?.toString()]);
+      return { status: 0, stdout: token + "\n" };
+    }
+    secret(cfg, "store", run);
+    assert.equal(secret(cfg, "read", run), token);
+    secret(cfg, "forget", run);
+    assert.equal(calls[0][2], token);
+    assert.deepEqual(
+      calls.map(([, args]) => args[0]),
+      mac ? ["store", "read", "forget"] : ["store", "lookup", "clear"],
+    );
+    assert.equal(calls[0][0], mac ? cfg.dir + "/keychain" : "secret-tool");
+    assert.throws(() => secret(cfg, "read", () => ({ status: 1, stdout: token })), /secret store/);
+  });
+}

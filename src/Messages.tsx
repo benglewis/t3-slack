@@ -1,4 +1,12 @@
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import {
+  Action,
+  Editor,
+  History,
+  MessageAuthorHeading,
+  TimelineRowTimestamp,
+  type EditorHandle,
+} from "./SlackNative";
+import { useState, useRef, type ReactNode } from "react";
 import data from "emoji-datasource/emoji.json";
 import { richText, markdown, linkLabel, type Part } from "./format";
 import "./messages.css";
@@ -65,19 +73,8 @@ export default function Messages(p: Props) {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const history = useRef<HTMLDivElement>(null);
-  // Scroll once after the parent opens the native dialog and layout is available.
-  useEffect(() => {
-    const id = requestAnimationFrame(() => {
-      const list = history.current;
-      if (!list) return;
-      const first = list.querySelector('[data-unread="true"]');
-      if (first) first.scrollIntoView({ block: "start" });
-      else list.scrollTop = list.scrollHeight;
-    });
-    return () => cancelAnimationFrame(id);
-  }, []);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<EditorHandle>(null);
+  const [scheduling, setScheduling] = useState(false);
   const channel = p.channel.id;
   const root = p.messages[0];
   const target = thread ?? (p.channel.direct ? undefined : (root?.thread_ts ?? root?.ts));
@@ -177,6 +174,7 @@ export default function Messages(p: Props) {
   }
   function reset() {
     setDraft("");
+    setScheduling(false);
     setTime("");
     setEdit(undefined);
     setThread(undefined);
@@ -184,6 +182,7 @@ export default function Messages(p: Props) {
   function send() {
     void run(async () => {
       const text = draft.trim();
+      if (!edit && scheduling && !time) throw Error("Choose a delivery time");
       if (!text) throw Error("Enter a message");
       const body = { channel, text, blocks: richText(text) };
       if (edit) await call("chat.update", { ...body, ts: edit });
@@ -206,14 +205,13 @@ export default function Messages(p: Props) {
   function insert(value: string, after = "") {
     const el = input.current;
     if (!el) return;
-    const { selectionStart: a, selectionEnd: b } = el;
-    setDraft(draft.slice(0, a) + value + draft.slice(a, b) + after + draft.slice(b));
+    const { start: a, end: b } = el.readSelectionRange();
+    const next = draft.slice(0, a) + value + draft.slice(a, b) + after + draft.slice(b);
+    el.requestSelectionRange(next, { start: a + value.length, end: b + value.length });
+    setDraft(next);
     setPicker("");
     setQuery("");
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(a + value.length, b + value.length);
-    });
+    requestAnimationFrame(() => el.focus());
   }
   function toggle(id: string) {
     setPicker(picker === id ? "" : id);
@@ -256,29 +254,35 @@ export default function Messages(p: Props) {
 
   return (
     <div className="sl-messages">
-      <div className="sl-history" ref={history}>
-        {p.messages.map((m) => {
+      <History
+        messages={p.messages}
+        unread={p.unread}
+        renderRow={(m) => {
           const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
           const rich = m.blocks?.filter((b) => b.type === "rich_text");
           return (
             <article
               key={m.ts}
               ref={(el) => p.observe(el, m.ts)}
+              data-own={m.user === p.viewer}
               data-unread={p.unread(m.ts)}
               className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
             >
               <header>
+                <MessageAuthorHeading>{author}</MessageAuthorHeading>
                 <strong>{author}</strong>
                 {m.user && (
-                  <button
+                  <Action
+                    label="Toggle VIP"
                     aria-pressed={p.vips.has(m.user)}
-                    title="Toggle VIP"
                     onClick={() => p.toggleVip(m.user!)}
-                  >
-                    {p.vips.has(m.user) ? "★" : "☆"}
-                  </button>
+                  />
                 )}
-                <time>{new Date(Number(m.ts) * 1000).toLocaleString()}</time>
+                <TimelineRowTimestamp
+                  createdAt={new Date(Number(m.ts) * 1000).toISOString()}
+                  timestampFormat="locale"
+                  alwaysVisible
+                />
                 {p.unread(m.ts) && <b>Unread</b>}
               </header>
               <div className="sl-body">
@@ -303,26 +307,25 @@ export default function Messages(p: Props) {
                     {emoji(r.name)} {r.count}
                   </button>
                 ))}
-                <button onClick={() => toggle(m.ts)}>React</button>
-                <button
+                <Action label="React" onClick={() => toggle(m.ts)} />
+                <Action
+                  label="Reply in thread"
                   disabled={!!edit}
                   onClick={() => {
                     setThread(m.thread_ts ?? m.ts);
                     input.current?.focus();
                   }}
-                >
-                  Reply in thread
-                </button>
-                <button
+                />
+                <Action
+                  label="Forward"
                   onClick={() => {
                     toggle("f" + m.ts);
                     setForward("");
                   }}
-                >
-                  Forward
-                </button>
+                />
                 {m.user === p.viewer && (
-                  <button
+                  <Action
+                    label="Edit"
                     disabled={!!draft || busy}
                     onClick={() => {
                       setEdit(m.ts);
@@ -330,11 +333,9 @@ export default function Messages(p: Props) {
                       setTime("");
                       input.current?.focus();
                     }}
-                  >
-                    Edit
-                  </button>
+                  />
                 )}
-                <button onClick={() => p.markUnread(m.ts)}>Mark unread</button>
+                <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
               </div>
               {picker === m.ts && menu(m)}
               {picker === "f" + m.ts && (
@@ -351,7 +352,8 @@ export default function Messages(p: Props) {
                       </option>
                     ))}
                   </select>
-                  <button
+                  <Action
+                    label="Send"
                     disabled={!forward || busy}
                     onClick={() =>
                       void run(async () => {
@@ -363,16 +365,14 @@ export default function Messages(p: Props) {
                         await call("chat.postMessage", { channel: forward, text: permalink });
                       })
                     }
-                  >
-                    Send link
-                  </button>
+                  />
                 </div>
               )}
             </article>
           );
-        })}
-      </div>
-      <div className="sl-compose">
+        }}
+      />
+      <div className="sl-compose" data-chat-composer-form="true">
         {error && <div role="alert">{error}</div>}
         {(edit || thread) && (
           <div>
@@ -380,48 +380,53 @@ export default function Messages(p: Props) {
               ? "Editing message"
               : "Replying to " +
                 (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
-            <button onClick={() => (edit ? reset() : setThread(undefined))}>Cancel</button>
+            <Action label="Cancel" onClick={() => (edit ? reset() : setThread(undefined))} />
           </div>
         )}
         {(picker === "emoji" || picker === "mention") && menu()}
         <div className="sl-actions">
-          <button onClick={() => insert("**", "**")}>
-            <strong>Bold</strong>
-          </button>
-          <button onClick={() => insert("_", "_")}>
-            <em>Italic</em>
-          </button>
-          <button onClick={() => insert("~~", "~~")}>
-            <s>Strike</s>
-          </button>
-          <button onClick={() => insert("`", "`")}>Code</button>
-          <button onClick={() => insert("[", "](https://)")}>Link</button>
-          <button onClick={() => toggle("mention")}>@ Mention</button>
-          <button onClick={() => toggle("emoji")}>Emoji</button>
+          <Action label="Bold" onClick={() => insert("**", "**")} />
+          <Action label="Italic" onClick={() => insert("_", "_")} />
+          <Action label="Strike" onClick={() => insert("~~", "~~")} />
+          <Action label="Code" onClick={() => insert("`", "`")} />
+          <Action label="Link" onClick={() => insert("[", "](https://)")} />
+          <Action label="Mention" onClick={() => toggle("mention")} />
+          <Action label="Emoji" onClick={() => toggle("emoji")} />
         </div>
-        <textarea
-          ref={input}
+        <Editor
+          editorRef={input}
           disabled={busy}
-          placeholder={target ? "Reply in thread with Markdown" : "Message " + p.channel.name}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              send();
-            }
-          }}
+          change={setDraft}
+          send={send}
+          placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
         />
         <div className="sl-actions">
           {!edit && (
-            <label>
-              Schedule{" "}
-              <input type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} />
-            </label>
+            <Action
+              label="Schedule"
+              aria-pressed={scheduling}
+              onClick={() => {
+                setScheduling(!scheduling);
+                setTime("");
+              }}
+            />
           )}
-          <button className="sl-send" disabled={!draft.trim() || busy} onClick={send}>
-            {edit ? "Save edit" : time ? "Schedule message" : target ? "Send reply" : "Send"}
-          </button>
+          {!edit && scheduling && (
+            <input
+              aria-label="Schedule message"
+              type="datetime-local"
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
+            />
+          )}
+          <span style={{ marginLeft: "auto" }}>
+            <Action
+              label={edit ? "Save" : time ? "Schedule" : "Send"}
+              disabled={!draft.trim() || busy || (!edit && scheduling && !time)}
+              onClick={send}
+            />
+          </span>
         </div>
       </div>
     </div>

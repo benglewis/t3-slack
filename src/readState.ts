@@ -41,16 +41,22 @@ export function readPlan(snapshot: Snapshot | null, marks: Marks) {
     );
     const pending = new Set<string>();
     const group = (message: Message) => (direct ? id : (message.thread_ts ?? message.ts));
+    const known = Number(last_read) > 0;
+    const unseen = new Set<string>();
     const candidates = messages.filter(
       ({ user, ts }) =>
-        marks[id]?.[ts] === "unread" || (user !== snapshot?.viewer && after(ts, last_read)),
+        marks[id]?.[ts] === "unread" ||
+        (known && user !== snapshot?.viewer && after(ts, last_read)),
     );
     for (const message of candidates) {
-      if (marks[id]?.[message.ts] !== "seen") pending.add(group(message));
+      if (marks[id]?.[message.ts] !== "seen") {
+        pending.add(group(message));
+        unseen.add(message.ts);
+      }
     }
     const remaining = new Set(candidates.filter((m) => pending.has(group(m))).map((m) => m.ts));
-    unread.set(id, remaining);
-    if (!channel.complete || !last_read) continue;
+    unread.set(id, unseen);
+    if (!channel.complete || !known) continue;
     // Slack's cursor spans every post in the channel, including hidden rows.
     for (const { ts, thread_ts } of messages) {
       if (remaining.has(ts)) break;

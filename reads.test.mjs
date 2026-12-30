@@ -15,13 +15,13 @@ const plan = (marks, changes = {}) =>
 
 test("a reply keeps the chain unread, blocking cursor movement across an unseen post", () => {
   const partial = plan({ 10: "seen", 11: "seen" });
-  assert.deepEqual([...partial.unread.get("C")], ["10", "12"]);
+  assert.deepEqual([...partial.unread.get("C")], ["12"]);
   assert.equal(partial.advance.size, 0);
   assert.equal(plan({ 10: "seen", 12: "seen" }).advance.get("C"), "10");
   assert.equal(plan({ 10: "seen", 11: "seen", 12: "seen" }).advance.get("C"), "11");
 });
 test("DM chains settle together and partial history never advances Slack", () => {
-  assert.equal(plan({ 10: "seen", 11: "seen" }, { direct: true }).unread.get("C").size, 3);
+  assert.equal(plan({ 10: "seen", 11: "seen" }, { direct: true }).unread.get("C").size, 1);
   assert.equal(plan({ 10: "seen", 11: "seen", 12: "seen" }, { complete: false }).advance.size, 0);
 });
 test("manual unread persists below the Slack cursor and is account specific", () => {
@@ -47,4 +47,11 @@ test("visibility excludes hidden windows, overlays, clipped edges and zero-sized
     visibleMessage({ ...rect, height: 1000 }, { ...rect, height: 200 }, true, true),
     true,
   );
+});
+test("unknown Slack read cursors do not flood the inbox or advance Slack", () => {
+  for (const last_read of ["", "0", "0000000000.000000"]) {
+    const result = plan({ 10: "seen", 12: "unread" }, { last_read });
+    assert.deepEqual([...result.unread.get("C")], ["12"]);
+    assert.equal(result.advance.size, 0);
+  }
 });

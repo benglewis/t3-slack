@@ -88,7 +88,9 @@ export async function history(call, channel, previous, force = false) {
   return {
     last_read: info.last_read || "0",
     complete,
-    messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)),
+    messages: [...messages.values()]
+      .filter((m) => m.subtype !== "channel_join" && m.subtype !== "group_join")
+      .sort((a, b) => Number(a.ts) - Number(b.ts)),
   };
 }
 
@@ -111,11 +113,17 @@ export function companion(call) {
     const work = history(call, id, row, force)
       .then((result) => {
         if (Number(row.last_read) > Number(result.last_read)) result.last_read = row.last_read;
-        if (row.last_read !== result.last_read || row.complete !== result.complete ||
-            row.messages.length !== result.messages.length ||
-            result.messages.some((message, i) => message !== row.messages[i] &&
-              JSON.stringify(message) !== JSON.stringify(row.messages[i]))) {
-          Object.assign(row, result, {revision: ++revision});
+        if (
+          row.last_read !== result.last_read ||
+          row.complete !== result.complete ||
+          row.messages.length !== result.messages.length ||
+          result.messages.some(
+            (message, i) =>
+              message !== row.messages[i] &&
+              JSON.stringify(message) !== JSON.stringify(row.messages[i]),
+          )
+        ) {
+          Object.assign(row, result, { revision: ++revision });
         }
         errors.delete(id);
       })
@@ -195,7 +203,7 @@ export function companion(call) {
         revision,
         delta,
         ...(delta ? {} : identity),
-        channels: [...channels.values()].filter(row => !delta || row.revision > since),
+        channels: [...channels.values()].filter((row) => !delta || row.revision > since),
         loading: Boolean(syncing || pending.size),
         errors: [...errors.values()],
       };
@@ -217,9 +225,8 @@ export function companion(call) {
     }
     const result = await call(method, params);
     if (method === "conversations.mark") {
-      Object.assign(channels.get(params.channel), {last_read: params.ts, revision: ++revision});
-    }
-    else if (method !== "chat.getPermalink" && method !== "chat.scheduleMessage") {
+      Object.assign(channels.get(params.channel), { last_read: params.ts, revision: ++revision });
+    } else if (method !== "chat.getPermalink" && method !== "chat.scheduleMessage") {
       void refresh(params.channel, true);
     }
     return result;
@@ -262,11 +269,14 @@ export function handler(dispatch, code) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const token = process.env.SLACK_USER_TOKEN;
+export function start(token, paired) {
   if (!token?.startsWith("xoxp-")) throw Error("Set SLACK_USER_TOKEN to a Slack user token");
   const code = randomBytes(24).toString("base64url");
   createServer(handler(companion(slackClient(token)), code)).listen(47477, "127.0.0.1", () => {
-    console.log("Local companion pairing code:", code);
+    paired(code);
   });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  start(process.env.SLACK_USER_TOKEN, (code) => console.log("Local companion pairing code:", code));
 }

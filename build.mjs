@@ -16,8 +16,6 @@ function insert(anchor, value) {
   code = code.replace(anchor, value);
 }
 if (!code.includes('from "./SlackInbox.js"')) {
-  insert("<SidebarContent", "<SlackProvider><SidebarContent");
-  insert("</SidebarContent>", "</SidebarContent></SlackProvider>");
   insert(
     "{(() => {\n                    const draggedOutline",
     '<SlackPane pane="regular" />{(() => {\n                    const draggedOutline',
@@ -26,21 +24,42 @@ if (!code.includes('from "./SlackInbox.js"')) {
     "{settledShelfExpanded && hiddenSettledCount",
     '{settledShelfExpanded && <SlackPane pane="settled" />}{settledShelfExpanded && hiddenSettledCount',
   );
-  code =
-    'import {SlackProvider, SlackPane} from "./SlackInbox.js";\nimport "./SlackInbox.css";\n' +
-    code;
+  code = 'import {SlackPane} from "./SlackInbox.js";\nimport "./SlackInbox.css";\n' + code;
 }
+code = code
+  .replace(/<SlackProvider>\s*<SidebarContent/, "<SidebarContent")
+  .replace(/<\/SidebarContent>\s*<\/SlackProvider>/, "</SidebarContent>")
+  .replace("SlackProvider, SlackPane", "SlackPane");
+const sidebar = code;
+const layout = resolve(dir, "AppSidebarLayout.tsx");
+code = readFileSync(layout, "utf8");
+if (!code.includes('from "./SlackInbox.js"')) {
+  insert("<SidebarProvider", "<SlackProvider><SidebarProvider");
+  insert("</SidebarProvider>", "</SidebarProvider></SlackProvider>");
+  insert(
+    "        {children}\n        <BackgroundThreadAnnouncer",
+    "        <SlackContent>{children}</SlackContent>\n        <BackgroundThreadAnnouncer",
+  );
+  code = 'import {SlackProvider, SlackContent} from "./SlackInbox.js";\n' + code;
+}
+await build({
+  entryPoints: ["Native.tsx"],
+  outfile: resolve(dir, "SlackNative.js"),
+  jsx: "automatic",
+  format: "esm",
+});
 await build({
   entryPoints: ["src/Sidebar.tsx"],
   outfile: resolve(dir, "SlackInbox.js"),
   bundle: true,
   format: "esm",
-  external: ["react", "react-dom"],
+  external: ["react", "react-dom", "./SlackNative"],
   jsx: "automatic",
   minify: true,
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function SlackPane(props:{pane:"regular"|"settled"}):ReactNode;',
+  'import type {ReactNode} from "react"; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function SlackPane(props:{pane:"regular"|"settled"}):ReactNode;',
 );
-writeFileSync(file, code);
+writeFileSync(file, sidebar);
+writeFileSync(layout, code);

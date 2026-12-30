@@ -4,11 +4,10 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { Action, SidebarInset, useNavigation } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
 import { useReads } from "./reads";
 import { filters, inPane, type Pane, type Preferences } from "./inbox";
@@ -87,18 +86,22 @@ function useInbox() {
     let since: number | undefined;
     async function poll() {
       try {
-        const next = await api("snapshot", {since});
+        const next = await api("snapshot", { since });
         if (active) {
           since = next.revision;
           setData((previous) => {
             if (!previous || !next.delta) return next;
             const changes = new Map<string, Channel>(next.channels.map((c: Channel) => [c.id, c]));
             const channels = changes.size
-              ? previous.channels.map(c => changes.get(c.id) ?? c)
+              ? previous.channels.map((c) => changes.get(c.id) ?? c)
               : previous.channels;
-            if (channels === previous.channels && previous.loading === next.loading &&
-              JSON.stringify(previous.errors) === JSON.stringify(next.errors)) return previous;
-            return {...previous, channels, loading: next.loading, errors: next.errors};
+            if (
+              channels === previous.channels &&
+              previous.loading === next.loading &&
+              JSON.stringify(previous.errors) === JSON.stringify(next.errors)
+            )
+              return previous;
+            return { ...previous, channels, loading: next.loading, errors: next.errors };
           });
           setError("");
         }
@@ -157,47 +160,50 @@ function useInbox() {
 const Context = createContext<ReturnType<typeof useInbox> | null>(null);
 export function SlackProvider({ children }: { children: ReactNode }) {
   const state = useInbox();
+  const router = useNavigation();
+  const { select } = state;
+  useEffect(() => router.subscribe("onBeforeNavigate", () => select("")), [router, select]);
+  useEffect(() => {
+    function activate(event: MouseEvent) {
+      if (event.target instanceof Element && event.target.closest("[data-sidebar-row]")) select("");
+    }
+    document.addEventListener("click", activate, true);
+    return () => document.removeEventListener("click", activate, true);
+  }, [select]);
+  return <Context.Provider value={state}>{children}</Context.Provider>;
+}
+export function SlackContent({ children }: { children: ReactNode }) {
+  const state = useContext(Context)!;
   const { selected, select, snapshot, all, reads } = state;
   const row = all.find((r) => r.id === selected);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (row && !dialog.current?.open) dialog.current?.showModal();
-  }, [row]);
+  if (!row || !snapshot) return children;
   return (
-    <Context.Provider value={state}>
-      {children}
-      {row &&
-        snapshot &&
-        createPortal(
-          <dialog className="slack-dialog" ref={dialog} onClose={() => select("")}>
-            <header>
-              <strong>{row.title}</strong>
-              <button onClick={() => select("")}>Close ×</button>
-            </header>
-            <Messages
-              key={row.id}
-              channel={row.channel}
-              messages={row.messages}
-              viewer={snapshot.viewer}
-              users={snapshot.users}
-              emoji={snapshot.emoji}
-              channels={snapshot.channels}
-              api={state.api}
-              refresh={state.refresh}
-              vips={state.vips}
-              toggleVip={state.toggleVip}
-              unread={(ts) => reads.unread(row.channel.id, ts)}
-              markUnread={(ts) => reads.markUnread(row.channel.id, ts)}
-              observe={(el, ts) => reads.observe(row.channel.id, el, ts)}
-            />
-          </dialog>,
-          document.body,
-        )}
-    </Context.Provider>
+    <SidebarInset>
+      <header data-chat-header className="sl-topbar">
+        <Action label="Back" onClick={() => select("")} />
+        <strong>{row.title}</strong>
+      </header>
+      <Messages
+        key={row.id}
+        channel={row.channel}
+        messages={row.messages}
+        viewer={snapshot.viewer}
+        users={snapshot.users}
+        emoji={snapshot.emoji}
+        channels={snapshot.channels}
+        api={state.api}
+        refresh={state.refresh}
+        vips={state.vips}
+        toggleVip={state.toggleVip}
+        unread={(ts) => reads.unread(row.channel.id, ts)}
+        markUnread={(ts) => reads.markUnread(row.channel.id, ts)}
+        observe={(el, ts) => reads.observe(row.channel.id, el, ts)}
+      />
+    </SidebarInset>
   );
 }
 export function SlackPane({ pane }: { pane: Pane }) {
-  const { connect, token, snapshot, error, reads, all, prefs, vips, update, select } =
+  const { connect, token, snapshot, error, reads, all, prefs, vips, update, select, selected } =
     useContext(Context)!;
   const [limit, more] = useState(12);
   const regular = pane === "regular";
@@ -220,7 +226,7 @@ export function SlackPane({ pane }: { pane: Pane }) {
               aria-label="Slack pairing code"
               required
             />
-            <button>Connect</button>
+            <Action label="Connect" type="submit" />
           </form>
         )}
         {error && <p role="alert">{error}</p>}
@@ -263,25 +269,29 @@ export function SlackPane({ pane }: { pane: Pane }) {
             </option>
           ))}
         </select>
-        {regular && (
-          <button
-            title="Disconnect Slack"
-            aria-label="Disconnect Slack"
-            onClick={() => connect("")}
-          >
-            ×
-          </button>
-        )}
+        {regular && <Action label="Disconnect Slack" onClick={() => connect("")} />}
       </div>
       {regular && error && <p role="alert">{error}</p>}
       {regular && snapshot.loading && <p>Syncing Slack…</p>}
       {items.slice(0, limit).map((row) => (
-        <button className="slack-row" key={row.id} onClick={() => select(row.id)}>
+        <button
+          className="slack-row"
+          aria-current={selected === row.id}
+          key={row.id}
+          onClick={() => select(row.id)}
+        >
           <span>
             {regular && <i />}
             {row.title}
           </span>
-          <small>{row.preview}</small>
+          <small>
+            {regular
+              ? (
+                  row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))?.text ||
+                  "Attachment"
+                ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
+              : row.preview}
+          </small>
           {!row.channel.direct && row.messages.length > 1 && (
             <small>
               ↳ {row.messages.length - 1} {row.messages.length === 2 ? "reply" : "replies"}
@@ -290,7 +300,7 @@ export function SlackPane({ pane }: { pane: Pane }) {
         </button>
       ))}
       {items.length > limit && (
-        <button onClick={() => more(limit + 24)}>Show more Slack conversations</button>
+        <Action label="Show more Slack conversations" onClick={() => more(limit + 24)} />
       )}
     </section>
   );

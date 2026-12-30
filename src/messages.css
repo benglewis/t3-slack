@@ -8,10 +8,20 @@
   font-size: 16px;
   --sl-edge: color-mix(in srgb, currentColor 16%, transparent);
   --sl-tint: color-mix(in srgb, currentColor 6%, transparent);
-  & .sl-history {
-    overflow-y: auto;
-    flex: 1;
-    min-height: 0;
+  & article,
+  & .sl-compose {
+    width: min(calc(100% - 32px), var(--chat-content-max-width, 840px));
+    margin-inline: auto;
+  }
+  & article[data-own="true"] .sl-body {
+    background: var(--muted);
+    border-radius: 16px;
+    padding: 10px 14px;
+    width: fit-content;
+    margin-left: auto;
+  }
+  & article[data-own="true"] :is(header, .sl-actions) {
+    justify-content: flex-end;
   }
   & article {
     padding: 16px;
@@ -23,7 +33,7 @@
     background: color-mix(in srgb, #26a895 7%, transparent);
   }
   & .sl-reply {
-    margin-inline-start: 24px;
+    padding-inline-start: 30px;
     border-inline-start-color: var(--sl-edge);
   }
   & header,
@@ -74,12 +84,12 @@
     object-fit: contain;
     vertical-align: middle;
   }
-  & button {
+  & button:not([data-slot]) {
     cursor: pointer;
     padding: 4px 7px;
     border-radius: 6px;
   }
-  & button:hover {
+  & button:not([data-slot]):hover {
     background: var(--sl-tint);
   }
   & button:disabled {
@@ -100,31 +110,20 @@
   }
   & .sl-compose {
     padding: 10px;
-    border-top: 1px solid var(--sl-edge);
+    border: 1px solid var(--sl-edge);
+    border-radius: 18px;
+    margin-block: 12px;
+    background: var(--background);
     overflow: auto;
     max-height: 60%;
   }
-  & textarea,
+
   & input,
   & select {
     border: 1px solid var(--sl-edge);
     padding: 6px 10px;
     border-radius: 8px;
     max-width: 100%;
-  }
-  & textarea {
-    display: block;
-    width: 100%;
-    min-height: 88px;
-    margin: 6px 0;
-    resize: vertical;
-  }
-  & .sl-send,
-  & .sl-send:hover {
-    background: #096456;
-    color: white;
-    margin-left: auto;
-    padding: 7px 14px;
   }
   & [role="alert"] {
     color: light-dark(#af2617, #ffad9c);

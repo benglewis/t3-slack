@@ -73,7 +73,9 @@ test("only paired frontend requests reach the companion", async () => {
     const res = {
       status: 200,
       headers: {},
-      setHeader(name, value) { this.headers[name] = value; },
+      setHeader(name, value) {
+        this.headers[name] = value;
+      },
       writeHead(status) {
         this.status = status;
         return this;
@@ -112,23 +114,50 @@ test("writes use JSON and never retry ambiguous failures", async () => {
 });
 
 test("unchanged polls omit Slack history and directory data", async () => {
-  const dispatch = companion(async method => {
+  const dispatch = companion(async (method) => {
     switch (method) {
-      case "auth.test": return { user_id: "U", team_id: "T" };
-      case "users.list": return { members: [] };
-      case "emoji.list": return { emoji: {} };
-      case "users.conversations": return { channels: [{ id: "C", name: "test" }] };
-      case "conversations.info": return { channel: { last_read: "1" } };
-      case "conversations.history": return { messages: [{ ts: "2", text: "hello" }] };
-      default: assert.fail(method);
+      case "auth.test":
+        return { user_id: "U", team_id: "T" };
+      case "users.list":
+        return { members: [] };
+      case "emoji.list":
+        return { emoji: {} };
+      case "users.conversations":
+        return { channels: [{ id: "C", name: "test" }] };
+      case "conversations.info":
+        return { channel: { last_read: "1" } };
+      case "conversations.history":
+        return { messages: [{ ts: "2", text: "hello" }] };
+      default:
+        assert.fail(method);
     }
   });
   const initial = await dispatch("snapshot");
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
   const update = await dispatch("snapshot", { since: initial.revision });
   assert.equal(update.channels[0].messages[0].text, "hello");
   const unchanged = await dispatch("snapshot", { since: update.revision });
   assert.deepEqual(unchanged.channels, []);
   assert.equal(unchanged.users, undefined);
   assert.equal((await dispatch("snapshot")).channels.length, 1);
+});
+
+test("join notices disappear while replies and human messages survive", async () => {
+  const result = await history(async (method) => {
+    if (method === "conversations.info") return { channel: { last_read: "1" } };
+    if (method === "conversations.replies")
+      return { messages: [{ ts: "4", thread_ts: "2", text: "Welcome" }] };
+    return {
+      messages: [
+        { ts: "2", subtype: "channel_join", reply_count: 1 },
+        { ts: "3", subtype: "group_join" },
+        { ts: "5", text: "Sam has joined the channel" },
+      ],
+    };
+  }, "C");
+  assert.deepEqual(
+    result.messages.map((m) => m.ts),
+    ["4", "5"],
+  );
+  assert.equal(result.complete, true);
 });
