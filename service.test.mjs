@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { config, secret } from "./service.mjs";
+import { config, secret, waitForPairing } from "./service.mjs";
 
 for (const platform of ["linux", "darwin"]) {
   const mac = platform === "darwin";
@@ -35,3 +35,22 @@ for (const platform of ["linux", "darwin"]) {
     assert.throws(() => secret(cfg, "read", () => ({ status: 1, stdout: token })), /secret store/);
   });
 }
+
+test("pair waits for a missing or stale socket and stops retrying after ten seconds", async () => {
+  const errors = ["ENOENT", "ECONNREFUSED"];
+  let elapsed = 0;
+  const pause = async (ms) => { elapsed += ms; };
+  const connect = async () => {
+    if (errors.length) throw Object.assign(new Error(), { code: errors.shift() });
+    return "connected";
+  };
+  assert.equal(await waitForPairing("test", connect, pause), "connected");
+  assert.equal(elapsed, 500);
+  elapsed = 0;
+  errors.push(...Array(41).fill("ENOENT"));
+  await assert.rejects(waitForPairing("test", connect, pause), /service.mjs status/);
+  assert.equal(elapsed, 10000);
+  errors.push("EACCES");
+  await assert.rejects(waitForPairing("test", connect, pause), /service.mjs status/);
+  assert.equal(elapsed, 10000);
+});

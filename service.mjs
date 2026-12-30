@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as net from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import * as os from "node:os";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -94,7 +95,32 @@ function command(cmd, ...args) {
   if (result.status !== 0) throw Error(cmd + " failed. Check your user session and dependencies.");
 }
 
-function main(action) {
+function connectPairingSocket(path) {
+  return new Promise((resolve, reject) => {
+    const client = net.connect(path);
+    client.once("error", reject);
+    client.once("connect", () => {
+      client.off("error", reject);
+      resolve(client);
+    });
+  });
+}
+
+export async function waitForPairing(path, connect = connectPairingSocket, pause = delay) {
+  // launchd and systemd can return before the companion binds its socket.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await connect(path);
+    } catch (error) {
+      if (attempt >= 40 || !["ENOENT", "ECONNREFUSED"].includes(error.code)) {
+        throw Error("Pairing unavailable. Run node service.mjs status and check that the secret store is unlocked.");
+      }
+      await pause(250);
+    }
+  }
+}
+
+async function main(action) {
   process.umask(0o077);
   const cfg = config(
     process.platform,
@@ -162,12 +188,9 @@ function main(action) {
       });
       break;
     case "pair":
-      net
-        .connect(socket)
+      (await waitForPairing(socket))
         .on("error", () => {
-          console.error(
-            "Pairing unavailable. Check service status, unlock the secret store and retry.",
-          );
+          console.error("Pairing interrupted. Run node service.mjs pair again.");
           process.exitCode = 1;
         })
         .pipe(process.stdout);
@@ -208,7 +231,7 @@ function main(action) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    main(process.argv[2]);
+    await main(process.argv[2]);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
