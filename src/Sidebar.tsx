@@ -473,6 +473,10 @@ function useInbox() {
       setConnecting(false);
     }
   }
+  const activeId =
+    (selected && match?.ts
+      ? findMessageRow(all, selected.split(":")[0], match.ts)?.id
+      : undefined) ?? selected;
   return {
     reminders,
     connect,
@@ -508,22 +512,13 @@ function useInbox() {
         if ((findMessageRow(all, value.channel, value.ts)?.id ?? id) === row.id)
           reminders.change(id);
       }
-      if (
-        row.id === selected ||
-        (match?.ts &&
-          match.id.split(":")[0] === row.channel.id &&
-          row.messages.some((m) => m.ts === match.ts))
-      )
-        select("");
+      if (row.id === activeId) select("");
     },
     toggleMute,
     muted,
     toggleVip,
     update: (p: Preferences) => persist(p, ids),
-    selected:
-      (selected && match?.ts
-        ? findMessageRow(all, selected.split(":")[0], match.ts)?.id
-        : undefined) ?? selected,
+    selected: activeId,
     match,
     select,
     api,

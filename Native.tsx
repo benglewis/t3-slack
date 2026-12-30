@@ -103,7 +103,8 @@ export function useNavigation(account) {
   const current = entry?.account === account ? entry : undefined;
   function select(id, ts) {
     if (!id) {
-      if (current) router.history.back();
+      if (current)
+        router.history.replace(location.href, { ...location.state, slackThread: undefined });
       return;
     }
     if (current?.id === id && current?.ts === ts) return;
