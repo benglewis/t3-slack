@@ -20,6 +20,7 @@ import {
   Action,
   SidebarInset,
   useNavigation,
+  useSlackSettle,
 } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
 import { useReads } from "./reads";
@@ -361,6 +362,20 @@ function useInbox() {
     vips,
     timestampLinks,
     toggleTimestampLinks: () => persist(prefs, ids, mutedIds, !timestampLinks),
+    settle(row: ReturnType<typeof rows>[number]) {
+      reads.settle(row.channel.id, row.messages);
+      for (const [id, value] of Object.entries(reminders.saved)) {
+        if ((findMessageRow(all, value.channel, value.ts)?.id ?? id) === row.id)
+          reminders.change(id);
+      }
+      if (
+        row.id === selected ||
+        (match?.ts &&
+          match.id.split(":")[0] === row.channel.id &&
+          row.messages.some((m) => m.ts === match.ts))
+      )
+        select("");
+    },
     toggleMute,
     muted,
     toggleVip,
@@ -387,40 +402,47 @@ export function SlackContent({ children }: { children: ReactNode }) {
     (state.match?.ts && selected
       ? findMessageRow(all, selected.split(":")[0], state.match.ts)
       : undefined) ?? all.find((r) => r.id === selected);
+  useSlackSettle(!!row, () => {
+    if (row) state.settle(row);
+  });
   if (!row || !snapshot) return children;
   return (
     <SidebarInset>
-      <header data-chat-header className="sl-topbar">
-        <Action label="Back" onClick={() => select("")} />
-        {row.channel.user && (
-          <Avatar name={row.channel.name} url={snapshot.avatars?.[row.channel.user]} />
-        )}
-        <span className="sl-header-title">{row.title}</span>
-        <Action
-          label={
-            state.timestampLinks
-              ? "Disable timestamp links to Slack"
-              : "Enable timestamp links to Slack"
-          }
-          aria-pressed={state.timestampLinks}
-          onClick={state.toggleTimestampLinks}
-        />
-        <Action
-          label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
-          aria-pressed={state.muted.has(row.channel.id)}
-          onClick={() => state.toggleMute(row.channel.id)}
-        />
-        {!row.threadRoot && row.channel.before && (
-          <Action
-            label="Load older messages"
-            disabled={!!state.fetching}
-            onClick={() => void state.loadHistory(row.channel.id)}
-          />
-        )}
-        {state.fetching === row.channel.id && <span>Loading history…</span>}
-        {state.historyError && <span role="alert">{state.historyError}</span>}
-      </header>
       <Messages
+        header={(author) => (
+          <header data-chat-header className="sl-topbar">
+            <Action label="Back" onClick={() => select("")} />
+            {row.channel.user ? (
+              author(row.channel.user, row.title, 24)
+            ) : (
+              <span className="sl-header-title">{row.title}</span>
+            )}
+            <Action label="Settle thread" onClick={() => state.settle(row)} />
+            <Action
+              label={
+                state.timestampLinks
+                  ? "Disable timestamp links to Slack"
+                  : "Enable timestamp links to Slack"
+              }
+              aria-pressed={state.timestampLinks}
+              onClick={state.toggleTimestampLinks}
+            />
+            <Action
+              label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
+              aria-pressed={state.muted.has(row.channel.id)}
+              onClick={() => state.toggleMute(row.channel.id)}
+            />
+            {!row.threadRoot && row.channel.before && (
+              <Action
+                label="Load older messages"
+                disabled={!!state.fetching}
+                onClick={() => void state.loadHistory(row.channel.id)}
+              />
+            )}
+            {state.fetching === row.channel.id && <span>Loading history…</span>}
+            {state.historyError && <span role="alert">{state.historyError}</span>}
+          </header>
+        )}
         key={
           row.id +
           (state.match?.ts && row.messages.some((m) => m.ts === state.match?.ts)
@@ -456,7 +478,6 @@ export function SlackContent({ children }: { children: ReactNode }) {
         unread={(ts) => reads.unread(row.channel.id, ts)}
         reminder={(m) => <ReminderButton id={row.id} target={target(row.channel.id, m)} />}
         markUnread={(ts) => reads.markUnread(row.channel.id, ts)}
-        observe={(el, ts) => reads.observe(row.channel.id, el, ts)}
       />
     </SidebarInset>
   );
@@ -495,7 +516,8 @@ function ReminderRow({
   value: Reminder;
   awake?: boolean;
 }) {
-  const { snapshot, api, refresh, select } = useContext(Context)!;
+  const { snapshot, api, refresh, select, all, settle } = useContext(Context)!;
+  const row = findMessageRow(all, value.channel, value.ts);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const room = snapshot?.channels.find((c) => c.id === value.channel);
@@ -524,6 +546,7 @@ function ReminderRow({
       disabled={busy || !room}
       open={() => void open()}
     >
+      {awake && row && <Action label="Settle thread" onClick={() => settle(row)} />}
       <ReminderButton id={id} target={value} />
     </ConversationRow>
   );
@@ -607,6 +630,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
     fetching,
     loadHistory,
     historyError,
+    settle,
   } = useContext(Context)!;
   const [limit, more] = useState(12);
   const regular = pane === "regular";
@@ -855,6 +879,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                     void loadHistory(row.channel.id, row.threadRoot);
                 }}
               >
+                {regular && <Action label="Settle thread" onClick={() => settle(row)} />}
                 <ReminderButton id={row.id} target={target(row.channel.id, row.messages.at(-1)!)} />
               </ConversationRow>,
             ],

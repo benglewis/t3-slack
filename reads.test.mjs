@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readKey, readPlan, updateMark } from "./src/readState.ts";
+import { readKey, readPlan, updateMark, settleMessages } from "./src/readState.ts";
 
 const channel = {
   id: "C",
@@ -35,17 +35,19 @@ test("manual unread persists below the Slack cursor and is account specific", ()
     0,
   );
 });
-import { visibleMessage } from "./src/readState.ts";
-test("visibility excludes hidden windows, overlays, clipped edges and zero-sized rows", () => {
-  const rect = { height: 60, width: 300 };
-  assert.equal(visibleMessage(rect, rect, true, true), true);
-  assert.equal(visibleMessage(rect, rect, false, true), false);
-  assert.equal(visibleMessage(rect, rect, true, false), false);
-  assert.equal(visibleMessage(rect, { ...rect, height: 2 }, true, true), false);
-  assert.equal(visibleMessage({ ...rect, width: 0 }, rect, true, true), false);
-  assert.equal(
-    visibleMessage({ ...rect, height: 1000 }, { ...rect, height: 200 }, true, true),
-    true,
+test("settle clears manual unread only for the selected row and keeps new replies unread", () => {
+  const marks = settleMessages(
+    { C: { 12: "unread" }, D: { 10: "unread" } },
+    "C",
+    channel.messages.filter((m) => m.ts !== "11"),
+  );
+  assert.deepEqual([...plan(marks.C).unread.get("C")], ["11"]);
+  assert.equal(marks.D[10], "unread");
+  assert.equal(plan(marks.C).advance.get("C"), "10");
+  assert.ok(
+    plan(marks.C, { messages: [...channel.messages, { ts: "13", thread_ts: "10" }] })
+      .unread.get("C")
+      .has("13"),
   );
 });
 test("unknown Slack read cursors do not flood the inbox or advance Slack", () => {

@@ -44,6 +44,7 @@ export interface SlackMessage {
 }
 import { recentEmoji } from "./inbox";
 interface Props {
+  header: (author: (id: string, name: string, size: number) => ReactNode) => ReactNode;
   timestampLinks: boolean;
   drafts: DraftStore;
   saved?: Record<string, string>;
@@ -78,7 +79,6 @@ interface Props {
   unread: (ts: string) => boolean;
   reminder: (message: SlackMessage) => ReactNode;
   markUnread: (ts: string) => void;
-  observe: (el: HTMLElement | null, ts: string) => void;
 }
 const unicode = (hex: string) =>
   String.fromCodePoint(...hex.split("-").map((s) => parseInt(s, 16)));
@@ -599,277 +599,284 @@ export default function Messages(p: Props) {
     );
   }
 
+  function renderAuthor(id: string | undefined, name: string, size = 38) {
+    return (
+      <Author
+        size={size}
+        key={id ?? name}
+        id={id}
+        name={name}
+        url={p.avatars?.[id ?? ""]}
+        profile={p.profiles?.[id ?? ""]}
+        lookup={lookup}
+        vip={!!id && p.vips.has(id)}
+        toggle={() => id && p.toggleVip(id)}
+        emoji={emoji}
+      />
+    );
+  }
   return (
-    <div className="sl-messages">
-      <History
-        match={p.match}
-        messages={
-          p.pending.length
-            ? [
-                ...p.messages,
-                ...p.pending.map((item) => ({ ...item, user: p.viewer, ts: item.client_msg_id })),
-              ]
-            : p.messages
-        }
-        unread={(ts) => !p.pending.some((item) => item.client_msg_id === ts) && p.unread(ts)}
-        renderRow={(m) => {
-          const local = p.pending.find((item) => item.client_msg_id === m.ts);
-          const cards = previews(m);
-          const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
-          const rich = m.blocks?.filter((b) => b.type === "rich_text");
-          return (
-            <article
-              key={m.ts}
-              ref={local ? undefined : (el) => p.observe(el, m.ts)}
-              data-match={m.ts === p.match}
-              data-own={m.user === p.viewer}
-              data-unread={!local && p.unread(m.ts)}
-              className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
-            >
-              <header>
-                <MessageAuthorHeading>{author}</MessageAuthorHeading>
-                <Author
-                  key={m.user ?? author}
-                  id={m.user}
-                  name={author}
-                  url={p.avatars?.[m.user ?? ""]}
-                  profile={p.profiles?.[m.user ?? ""]}
-                  lookup={lookup}
-                  vip={!!m.user && p.vips.has(m.user)}
-                  toggle={() => m.user && p.toggleVip(m.user)}
-                  emoji={emoji}
-                />
-                {!local && p.unread(m.ts) && <span className="sl-unread">Unread</span>}
-              </header>
-              <div className="sl-body">
-                {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
-              </div>
-              {m.files?.map((f, i) =>
-                f.id && f.mimetype?.startsWith("image/") ? (
-                  <Picture key={f.id} file={f} channel={channel} ts={m.ts} api={p.api} />
-                ) : (
-                  <div key={i}>{link(f.permalink, f.name)}</div>
-                ),
-              )}
-              {Array.from(cards.values())}
-              {m.attachments?.map((a, i) => {
-                const url = a.from_url ?? a.original_url ?? a.title_link;
-                const ref = url && slackTarget(url);
-                if (ref && cards.has(ref.channel + ":" + ref.ts)) return null;
-                const author = p.users[a.author_id ?? ""] || a.author_name;
-                return (
-                  <blockquote className={ref ? "sl-forward-card" : undefined} key={i}>
-                    {author && (
-                      <>
-                        <Avatar name={author} url={p.avatars?.[a.author_id ?? ""]} />{" "}
-                        <strong>{author} </strong>
-                      </>
-                    )}
-                    {url ? messageLink(url, a.title) : a.title}
-                    <div>{fallback(a.text ?? a.fallback ?? "")}</div>
-                  </blockquote>
-                );
-              })}
-              {!!m.reactions?.length && (
-                <div className="sl-reactions" role="group" aria-label="Reactions">
-                  {m.reactions?.map((r) => (
-                    <button
-                      key={r.name}
-                      disabled={busy}
-                      aria-label={r.name + " · " + r.count}
-                      title={(r.users ?? []).map((id) => p.users[id] ?? id).join(", ") || r.name}
-                      aria-pressed={r.users?.includes(p.viewer) ?? false}
-                      onClick={() => react(m, r.name)}
-                    >
-                      {emoji(r.name)} {r.count}
-                    </button>
-                  ))}
+    <>
+      {p.header(renderAuthor)}
+      <div className="sl-messages">
+        <History
+          match={p.match}
+          messages={
+            p.pending.length
+              ? [
+                  ...p.messages,
+                  ...p.pending.map((item) => ({ ...item, user: p.viewer, ts: item.client_msg_id })),
+                ]
+              : p.messages
+          }
+          unread={(ts) => !p.pending.some((item) => item.client_msg_id === ts) && p.unread(ts)}
+          renderRow={(m) => {
+            const local = p.pending.find((item) => item.client_msg_id === m.ts);
+            const cards = previews(m);
+            const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
+            const rich = m.blocks?.filter((b) => b.type === "rich_text");
+            return (
+              <article
+                key={m.ts}
+                data-match={m.ts === p.match}
+                data-own={m.user === p.viewer}
+                data-unread={!local && p.unread(m.ts)}
+                className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
+              >
+                <header>
+                  <MessageAuthorHeading>{author}</MessageAuthorHeading>
+                  {renderAuthor(m.user, author)}
+                  {!local && timestamp(channel, m.ts)}
+                  {!local && p.unread(m.ts) && <span className="sl-unread">Unread</span>}
+                </header>
+                <div className="sl-body">
+                  {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
                 </div>
-              )}
-              {local ? (
-                <div className="sl-actions" role="status">
-                  {local.failed ? (
-                    <>
-                      <span>Delivery unconfirmed</span>
-                      <Action label="Retry send" onClick={() => void p.post(local)} />
-                      <Action
-                        label="Dismiss message"
-                        onClick={() => p.dismiss(local.client_msg_id)}
-                      />
-                    </>
-                  ) : local.confirmed ? (
-                    "Sent"
+                {m.files?.map((f, i) =>
+                  f.id && f.mimetype?.startsWith("image/") ? (
+                    <Picture key={f.id} file={f} channel={channel} ts={m.ts} api={p.api} />
                   ) : (
-                    "Sending…"
-                  )}
-                </div>
-              ) : (
-                <div className="sl-actions">
-                  {timestamp(channel, m.ts)}
-
-                  {popup("React", m.ts, m)}
-                  <Action
-                    label="Reply in thread"
-                    disabled={!!edit}
-                    onClick={() => {
-                      switchReply(m.thread_ts ?? m.ts);
-                      input.current?.focus();
-                    }}
-                  />
-                  {popup("Forward", "f" + m.ts, m)}
-                  {m.user === p.viewer && (
+                    <div key={i}>{link(f.permalink, f.name)}</div>
+                  ),
+                )}
+                {Array.from(cards.values())}
+                {m.attachments?.map((a, i) => {
+                  const url = a.from_url ?? a.original_url ?? a.title_link;
+                  const ref = url && slackTarget(url);
+                  if (ref && cards.has(ref.channel + ":" + ref.ts)) return null;
+                  const author = p.users[a.author_id ?? ""] || a.author_name;
+                  return (
+                    <blockquote className={ref ? "sl-forward-card" : undefined} key={i}>
+                      {author && (
+                        <>
+                          <Avatar name={author} url={p.avatars?.[a.author_id ?? ""]} />{" "}
+                          <strong>{author} </strong>
+                        </>
+                      )}
+                      {url ? messageLink(url, a.title) : a.title}
+                      <div>{fallback(a.text ?? a.fallback ?? "")}</div>
+                    </blockquote>
+                  );
+                })}
+                {!!m.reactions?.length && (
+                  <div className="sl-reactions" role="group" aria-label="Reactions">
+                    {m.reactions?.map((r) => (
+                      <button
+                        key={r.name}
+                        disabled={busy}
+                        aria-label={r.name + " · " + r.count}
+                        title={(r.users ?? []).map((id) => p.users[id] ?? id).join(", ") || r.name}
+                        aria-pressed={r.users?.includes(p.viewer) ?? false}
+                        onClick={() => react(m, r.name)}
+                      >
+                        {emoji(r.name)} {r.count}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {local ? (
+                  <div className="sl-actions" role="status">
+                    {local.failed ? (
+                      <>
+                        <span>Delivery unconfirmed</span>
+                        <Action label="Retry send" onClick={() => void p.post(local)} />
+                        <Action
+                          label="Dismiss message"
+                          onClick={() => p.dismiss(local.client_msg_id)}
+                        />
+                      </>
+                    ) : local.confirmed ? (
+                      "Sent"
+                    ) : (
+                      "Sending…"
+                    )}
+                  </div>
+                ) : (
+                  <div className="sl-actions">
+                    {popup("React", m.ts, m)}
                     <Action
-                      label="Edit"
-                      disabled={!!draft || busy}
+                      label="Reply in thread"
+                      disabled={!!edit}
                       onClick={() => {
-                        setEdit(m.ts);
-                        beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
-                        setTime("");
+                        switchReply(m.thread_ts ?? m.ts);
                         input.current?.focus();
                       }}
                     />
-                  )}
-                  {p.reminder(m)}
-                  <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
-                </div>
-              )}
-            </article>
-          );
-        }}
-      />
-      <div
-        className="sl-compose-wrap"
-        onBlur={(e) => {
-          if (e.target.isContentEditable) complete(null);
-        }}
-        onKeyDownCapture={(e) => {
-          if (
-            !options.length ||
-            e.nativeEvent.isComposing ||
-            e.metaKey ||
-            e.ctrlKey ||
-            e.altKey ||
-            e.shiftKey
-          )
-            return;
-          if (!["ArrowDown", "ArrowUp", "Escape", "Enter", "Tab"].includes(e.key)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          if (e.key === "Escape") complete(null);
-          else if (e.key === "Enter" || e.key === "Tab") choose(options[active]);
-          else {
-            const next = Math.max(
-              0,
-              Math.min(options.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)),
+                    {popup("Forward", "f" + m.ts, m)}
+                    {m.user === p.viewer && (
+                      <Action
+                        label="Edit"
+                        disabled={!!draft || busy}
+                        onClick={() => {
+                          setEdit(m.ts);
+                          beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
+                          setTime("");
+                          input.current?.focus();
+                        }}
+                      />
+                    )}
+                    {p.reminder(m)}
+                    <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
+                  </div>
+                )}
+              </article>
             );
-            show((n) => Math.max(n, next + 1));
-            highlight(next);
-          }
-        }}
-      >
-        {options.length > 0 && (
-          <div
-            className="sl-suggestions"
-            role="listbox"
-            aria-label="Slack users"
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) show((n) => n + 40);
-            }}
-          >
-            {options.slice(0, shown).map((id, i) => (
-              <button
-                key={id}
-                ref={active === i ? chosen : null}
-                type="button"
-                tabIndex={-1}
-                role="option"
-                aria-selected={active === i}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => choose(id)}
-              >
-                <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
-                {p.users[id]} <span>{id}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="sl-compose" data-chat-composer-form="true">
-          {(saveFailed || p.draftError) && (
-            <div role="alert">Couldn’t sync draft with the companion.</div>
-          )}
-          {error && <div role="alert">{error}</div>}
-          {(edit || thread) && (
-            <div>
-              {edit
-                ? "Editing message"
-                : "Replying to " +
-                  (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
-              <Action label="Cancel" onClick={() => (edit ? reset() : switchReply())} />
+          }}
+        />
+        <div
+          className="sl-compose-wrap"
+          onBlur={(e) => {
+            if (e.target.isContentEditable) complete(null);
+          }}
+          onKeyDownCapture={(e) => {
+            if (
+              !options.length ||
+              e.nativeEvent.isComposing ||
+              e.metaKey ||
+              e.ctrlKey ||
+              e.altKey ||
+              e.shiftKey
+            )
+              return;
+            if (!["ArrowDown", "ArrowUp", "Escape", "Enter", "Tab"].includes(e.key)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.key === "Escape") complete(null);
+            else if (e.key === "Enter" || e.key === "Tab") choose(options[active]);
+            else {
+              const next = Math.max(
+                0,
+                Math.min(options.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)),
+              );
+              show((n) => Math.max(n, next + 1));
+              highlight(next);
+            }
+          }}
+        >
+          {options.length > 0 && (
+            <div
+              className="sl-suggestions"
+              role="listbox"
+              aria-label="Slack users"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) show((n) => n + 40);
+              }}
+            >
+              {options.slice(0, shown).map((id, i) => (
+                <button
+                  key={id}
+                  ref={active === i ? chosen : null}
+                  type="button"
+                  tabIndex={-1}
+                  role="option"
+                  aria-selected={active === i}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(id)}
+                >
+                  <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
+                  {p.users[id]} <span>{id}</span>
+                </button>
+              ))}
             </div>
           )}
+          <div className="sl-compose" data-chat-composer-form="true">
+            {(saveFailed || p.draftError) && (
+              <div role="alert">Couldn’t sync draft with the companion.</div>
+            )}
+            {error && <div role="alert">{error}</div>}
+            {(edit || thread) && (
+              <div>
+                {edit
+                  ? "Editing message"
+                  : "Replying to " +
+                    (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
+                <Action label="Cancel" onClick={() => (edit ? reset() : switchReply())} />
+              </div>
+            )}
 
-          <Editor
-            avatars={bound.current.map(({ id, label, start }) => ({
-              start,
-              label,
-              key: JSON.stringify([id, label, p.avatars?.[id]]),
-              render: () => mentionAvatar(label.slice(1), p.avatars?.[id]),
-            }))}
-            editorRef={input}
-            disabled={busy}
-            value={draft}
-            change={(text, caret) => {
-              setDraft(text, caret);
-              const candidate = bound.current.some(
-                (b) => caret > b.start && caret <= b.start + b.label.length,
-              )
-                ? null
-                : mentionAt(text, caret);
-              const range = candidate && input.current?.readSelectionRange();
-              complete(range && range.start !== range.end ? null : candidate);
-              highlight(0);
-              show(40);
-            }}
-            send={send}
-            placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
-          />
-          <div className="sl-actions">
-            <Action label="Bold" onClick={() => insert("**", "**")} />
-            <Action label="Italic" onClick={() => insert("_", "_")} />
-            <Action label="Strike" onClick={() => insert("~~", "~~")} />
-            <Action label="Code" onClick={() => insert("`", "`")} />
-            <Action label="Link" onClick={() => insert("[", "](https://)")} />
-            {popup("Mention", "mention")}
-            {popup("Emoji", "emoji")}
-            {!edit && (
-              <Action
-                label="Schedule"
-                aria-pressed={scheduling}
-                onClick={() => {
-                  setScheduling(!scheduling);
-                  setTime("");
-                }}
-              />
-            )}
-            {!edit && scheduling && (
-              <input
-                aria-label="Schedule message"
-                type="datetime-local"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-              />
-            )}
-            <span style={{ marginLeft: "auto" }}>
-              <Action
-                label={edit ? "Save" : time ? "Schedule" : "Send"}
-                disabled={!draft.trim() || busy || (!edit && scheduling && !time)}
-                onClick={send}
-              />
-            </span>
+            <Editor
+              avatars={bound.current.map(({ id, label, start }) => ({
+                start,
+                label,
+                key: JSON.stringify([id, label, p.avatars?.[id]]),
+                render: () => mentionAvatar(label.slice(1), p.avatars?.[id]),
+              }))}
+              editorRef={input}
+              disabled={busy}
+              value={draft}
+              change={(text, caret) => {
+                setDraft(text, caret);
+                const candidate = bound.current.some(
+                  (b) => caret > b.start && caret <= b.start + b.label.length,
+                )
+                  ? null
+                  : mentionAt(text, caret);
+                const range = candidate && input.current?.readSelectionRange();
+                complete(range && range.start !== range.end ? null : candidate);
+                highlight(0);
+                show(40);
+              }}
+              send={send}
+              placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
+            />
+            <div className="sl-actions">
+              <Action label="Bold" onClick={() => insert("**", "**")} />
+              <Action label="Italic" onClick={() => insert("_", "_")} />
+              <Action label="Strike" onClick={() => insert("~~", "~~")} />
+              <Action label="Code" onClick={() => insert("`", "`")} />
+              <Action label="Link" onClick={() => insert("[", "](https://)")} />
+              {popup("Mention", "mention")}
+              {popup("Emoji", "emoji")}
+              {!edit && (
+                <Action
+                  label="Schedule"
+                  aria-pressed={scheduling}
+                  onClick={() => {
+                    setScheduling(!scheduling);
+                    setTime("");
+                  }}
+                />
+              )}
+              {!edit && scheduling && (
+                <input
+                  aria-label="Schedule message"
+                  type="datetime-local"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                />
+              )}
+              <span style={{ marginLeft: "auto" }}>
+                <Action
+                  label={edit ? "Save" : time ? "Schedule" : "Send"}
+                  disabled={!draft.trim() || busy || (!edit && scheduling && !time)}
+                  onClick={send}
+                />
+              </span>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

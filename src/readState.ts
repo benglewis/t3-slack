@@ -71,18 +71,12 @@ export function readPlan(snapshot: Snapshot | null, marks: Marks) {
   return { unread, advance };
 }
 
-export function visibleMessage(
-  rect: Pick<DOMRectReadOnly, "width" | "height">,
-  intersection: Pick<DOMRectReadOnly, "width" | "height">,
-  focused: boolean,
-  unobstructed: boolean,
-) {
-  return (
-    focused &&
-    unobstructed &&
-    rect.height > 0 &&
-    rect.width > 0 &&
-    intersection.height >= Math.min(80, rect.height * 0.8) &&
-    intersection.width >= rect.width * 0.5
-  );
+export function settleMessages(
+  marks: Marks,
+  id: string,
+  messages: readonly { ts: string }[],
+): Marks {
+  const next = { ...marks[id] };
+  for (const { ts } of messages) next[ts] = "seen";
+  return { ...marks, [id]: next };
 }

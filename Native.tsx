@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useEffectEvent } from "react";
 import { useRouter, useLocation } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import {
@@ -37,9 +37,17 @@ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "./composerContextPresentation";
 export { SidebarInset } from "./ui/sidebar";
 export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowParts";
 
+function DisabledClock(props) {
+  return (
+    <Clock {...props}>
+      <path d="M2 2l20 20" />
+    </Clock>
+  );
+}
+
 const icons = {
   "Disable timestamp links to Slack": Clock,
-  "Enable timestamp links to Slack": Clock,
+  "Enable timestamp links to Slack": DisabledClock,
   "Mute in T3": Bell,
   "Unmute in T3": BellOff,
   Back: ArrowLeft,
@@ -51,6 +59,7 @@ const icons = {
   Bold,
   Schedule: CalendarClock,
   Save: Check,
+  "Settle thread": Check,
   Code,
   Forward,
   Italic,
@@ -83,7 +92,7 @@ export function Action({ label, ...props }) {
         />
       }
     >
-      <Icon fill={props["aria-pressed"] ? "currentColor" : "none"} />
+      <Icon fill={Icon === Star && props["aria-pressed"] ? "currentColor" : "none"} />
     </SharedTooltipTrigger>
   );
 }
@@ -296,4 +305,19 @@ export function ProfileTrigger({ name, label, children }) {
       {children}
     </SharedTooltipTrigger>
   );
+}
+
+import { registerCommands } from "../shortcuts/dispatcher";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
+export function useSlackSettle(enabled, settle) {
+  const run = useEffectEvent(settle);
+  useEffect(() => {
+    if (!enabled) return;
+    return registerCommands({
+      "thread.settle": (event) => {
+        if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
+        if (!event.repeat) run();
+      },
+    });
+  }, [enabled]);
 }

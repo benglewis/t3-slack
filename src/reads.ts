@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   readKey,
   readPlan,
   updateMark,
-  visibleMessage,
+  settleMessages,
   type Snapshot,
   type Marks,
 } from "./readState";
@@ -16,8 +16,6 @@ function load(key: string): Marks {
   }
 }
 
-type Target = { id: string; ts: string; element: HTMLElement };
-
 export function useReads(
   snapshot: Snapshot | null,
   api: (method: string, params: object) => Promise<unknown>,
@@ -28,10 +26,6 @@ export function useReads(
   if (account.key !== key) setAccount({ key, marks: load(key) });
   const { marks } = account;
   const plan = useMemo(() => readPlan(snapshot, marks), [snapshot, marks]);
-  const targets = useRef(new Map<string, Target>());
-  const byElement = useRef(new WeakMap<HTMLElement, Target>());
-  const suppressed = useRef(new WeakSet<HTMLElement>());
-  const observer = useRef<IntersectionObserver | null>(null);
   const sync = useEffectEvent(() => {
     return { api, plan };
   });
@@ -72,94 +66,18 @@ export function useReads(
     return () => clearInterval(timer);
   }, [key]);
 
-  const observe = useCallback(
-    (id: string, element: HTMLElement | null, ts: string) => {
-      const name = id + ":" + ts;
-      const previous = targets.current.get(name);
-      if (previous) {
-        observer.current?.unobserve(previous.element);
-        byElement.current.delete(previous.element);
-      }
-      if (!element) {
-        targets.current.delete(name);
-        return;
-      }
-      const target = { id, ts, element };
-      targets.current.set(name, target);
-      byElement.current.set(element, target);
-      observer.current?.observe(element);
-    },
-    [targets, byElement],
-  );
-
-  const markUnread = useCallback(
-    (id: string, ts: string) => {
-      const target = targets.current.get(id + ":" + ts);
-      if (target) suppressed.current.add(target.element);
-      setAccount((current) => ({ key, marks: updateMark(current.marks, id, ts, "unread") }));
-    },
-    [key, targets, suppressed],
-  );
-
-  useEffect(() => {
-    if (!key) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        const visible: Target[] = [];
-        for (const entry of entries) {
-          const element = entry.target as HTMLElement;
-          if (!entry.isIntersecting) {
-            suppressed.current.delete(element);
-            continue;
-          }
-          if (suppressed.current.has(element) || !element.isConnected) continue;
-          const rect = entry.intersectionRect;
-          const hit = document.elementFromPoint(
-            rect.left + rect.width / 2,
-            rect.top + rect.height / 2,
-          );
-          if (
-            !visibleMessage(
-              entry.boundingClientRect,
-              rect,
-              document.visibilityState === "visible" && document.hasFocus(),
-              !!hit && element.contains(hit),
-            )
-          )
-            continue;
-          const target = byElement.current.get(element);
-          if (target) visible.push(target);
-        }
-        if (visible.length)
-          setAccount((current) => {
-            if (current.key !== key) return current;
-            let next = current.marks;
-            for (const { id, ts } of visible) next = updateMark(next, id, ts, "seen");
-            return next === current.marks ? current : { key, marks: next };
-          });
-      },
-      { threshold: [0, 0.01, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1] },
-    );
-    observer.current = io;
-    function recheck() {
-      io.disconnect();
-      for (const { element } of targets.current.values()) io.observe(element);
-    }
-    recheck();
-    window.addEventListener("focus", recheck);
-    document.addEventListener("visibilitychange", recheck);
-    return () => {
-      io.disconnect();
-      observer.current = null;
-      window.removeEventListener("focus", recheck);
-      document.removeEventListener("visibilitychange", recheck);
-    };
-  }, [key, targets, suppressed, byElement]);
-
   return {
     unread: (id: string, ts: string) => plan.unread.get(id)?.has(ts) ?? false,
-    observe,
-    markUnread,
+    settle(id: string, messages: readonly { ts: string }[]) {
+      setAccount((current) =>
+        current.key === key ? { key, marks: settleMessages(current.marks, id, messages) } : current,
+      );
+    },
+    markUnread(id: string, ts: string) {
+      setAccount((current) =>
+        current.key === key ? { key, marks: updateMark(current.marks, id, ts, "unread") } : current,
+      );
+    },
     syncError,
   };
 }

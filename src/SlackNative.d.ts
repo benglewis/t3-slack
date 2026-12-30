@@ -61,3 +61,4 @@ export const ConversationRow: ComponentType<{
 export const SlackTimestamp: ComponentType<{ createdAt: string }>;
 export const RateNotice: ComponentType<{ label: string }>;
 export const ProfileTrigger: ComponentType<{ name: string; label: ReactNode; children: ReactNode }>;
+export function useSlackSettle(enabled: boolean, settle: () => void): void;
