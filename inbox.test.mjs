@@ -191,3 +191,10 @@ test("initial read history settles once, unread stays active after reading and n
   assert.ok(isSettledAt(settled, unread));
   assert.equal(isSettledAt(settled, { ...unread, latest: "15.000001" }), false);
 });
+test("a file share replaces its optimistic preview by Slack file id", () => {
+  assert.ok(
+    syncedSend({ client_msg_id: "local", channel: "C", fileId: "F1" }, [
+      { id: "C", messages: [{ ts: "2", files: [{ id: "F1" }] }] },
+    ]),
+  );
+});

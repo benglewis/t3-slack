@@ -139,13 +139,20 @@ export function visibleUnread(
 }
 
 export function syncedSend(
-  send: { client_msg_id: string; channel: string; confirmed?: string },
-  channels: readonly { id: string; messages: readonly { ts: string; client_msg_id?: string }[] }[],
+  send: { client_msg_id: string; channel: string; confirmed?: string; fileId?: string },
+  channels: readonly {
+    id: string;
+    messages: readonly { ts: string; client_msg_id?: string; files?: { id?: string }[] }[];
+  }[],
 ) {
   return (
     channels
       .find((c) => c.id === send.channel)
-      ?.messages.some((m) => m.ts === send.confirmed || m.client_msg_id === send.client_msg_id) ??
-    false
+      ?.messages.some(
+        (m) =>
+          m.ts === send.confirmed ||
+          m.client_msg_id === send.client_msg_id ||
+          (!!send.fileId && m.files?.some((f) => f.id === send.fileId)),
+      ) ?? false
   );
 }

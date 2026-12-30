@@ -35,11 +35,16 @@ export function slackClient(token, request = fetch) {
     await slot;
   }
   const client = async (method, params = {}) => {
-    const write = methods.has(method) && method !== "chat.getPermalink";
+    const form =
+      method === "files.getUploadURLExternal" || method === "files.completeUploadExternal";
+    const write = form || (methods.has(method) && method !== "chat.getPermalink");
     const url = new URL("https://slack.com/api/" + method);
     if (!write) url.search = new URLSearchParams(params).toString();
     const headers = { Authorization: "Bearer " + token };
-    if (write) headers["Content-Type"] = "application/json; charset=utf-8";
+    if (write)
+      headers["Content-Type"] = form
+        ? "application/x-www-form-urlencoded"
+        : "application/json; charset=utf-8";
     for (let attempt = 0; attempt < 3; attempt++) {
       await pace(method);
       const remaining = (next.get(method) ?? 0) - Date.now();
@@ -48,7 +53,7 @@ export function slackClient(token, request = fetch) {
         method: write ? "POST" : "GET",
         headers,
         redirect: "error",
-        body: write ? JSON.stringify(params) : undefined,
+        body: form ? new URLSearchParams(params) : write ? JSON.stringify(params) : undefined,
         signal: AbortSignal.timeout(30000),
       });
       if (response.status === 429) {
@@ -62,6 +67,31 @@ export function slackClient(token, request = fetch) {
       return result;
     }
     throw Error("ratelimited");
+  };
+  client.upload = async (filename, bytes) => {
+    const { upload_url, file_id } = await client("files.getUploadURLExternal", {
+      filename,
+      length: bytes.length,
+    });
+    const url = new URL(upload_url);
+    if (
+      url.origin !== "https://files.slack.com" ||
+      url.username ||
+      url.password ||
+      !url.pathname.startsWith("/upload/") ||
+      !file_id
+    )
+      throw Error("invalid_upload_url");
+    const result = await request(url, {
+      method: "POST",
+      body: bytes,
+      headers: { "Content-Type": "application/octet-stream" },
+      redirect: "error",
+      signal: AbortSignal.timeout(90000),
+    });
+    await result.body?.cancel();
+    if (!result.ok) throw Error("upload_failed");
+    return file_id;
   };
   client.image = async (file) => {
     const url = new URL(file.thumb_960 || file.thumb_720 || file.thumb_480 || file.url_private);
@@ -558,7 +588,75 @@ export function companion(
   const presences = new Map();
   let checks = [];
   let loading;
+  const uploads = new Map();
+  let allocated = 0;
+  function release(id) {
+    const item = uploads.get(id);
+    if (!item) return;
+    clearTimeout(item.timer);
+    allocated -= item.bytes.length;
+    uploads.delete(id);
+  }
   return async (method, params = {}) => {
+    if (method === "uploadChunk") {
+      const { name, size, offset, data } = params;
+      const id = params.id ?? randomBytes(24).toString("hex");
+      const chunk = Buffer.from(data, "base64");
+      if (!chunk.length || chunk.length > 524288) throw Error("invalid_chunk");
+      if (!params.id) {
+        if (
+          !Number.isSafeInteger(size) ||
+          size < 1 ||
+          size > 25 * 1024 * 1024 ||
+          offset !== 0 ||
+          typeof name !== "string" ||
+          !name ||
+          name.length > 512
+        )
+          throw Error("invalid_file");
+        if (allocated + size > 32 * 1024 * 1024 || uploads.size >= 10) throw Error("upload_busy");
+        uploads.set(id, {
+          name,
+          bytes: Buffer.alloc(size),
+          offset: 0,
+          timer: setTimeout(() => release(id), 120000).unref(),
+        });
+        allocated += size;
+      }
+      const item = uploads.get(id);
+      if (!item || item.busy || item.offset !== offset || offset + chunk.length > item.bytes.length)
+        throw Error("invalid_offset");
+      item.timer.refresh();
+      chunk.copy(item.bytes, offset);
+      item.offset += chunk.length;
+      if (item.offset < item.bytes.length) return { ok: true, id };
+      item.busy = true;
+      try {
+        return { ok: true, fileId: await call.upload(item.name, item.bytes) };
+      } finally {
+        release(id);
+      }
+    }
+    if (method === "shareFiles") {
+      const { channel, files, thread_ts, blocks } = params;
+      if (
+        !channels.has(channel) ||
+        !Array.isArray(files) ||
+        !files.length ||
+        files.length > 10 ||
+        files.some((f) => !/^F[A-Z0-9]+$/.test(f.id) || typeof f.title !== "string") ||
+        (thread_ts && !/^\d+(?:\.\d+)?$/.test(thread_ts))
+      )
+        throw Error("invalid_files");
+      await call("files.completeUploadExternal", {
+        channel_id: channel,
+        files: JSON.stringify(files),
+        ...(thread_ts ? { thread_ts } : {}),
+        ...(blocks?.length ? { blocks: JSON.stringify(blocks) } : {}),
+      });
+      void refresh(channel, true);
+      return { ok: true };
+    }
     if (method === "openMessage") {
       const room = channels.get(params.channel);
       const message = room?.messages.find((m) => m.ts === params.ts);

@@ -422,3 +422,34 @@
 .sl-author > button:hover strong {
   text-decoration: underline;
 }
+.sl-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-height: 12rem;
+  overflow: auto;
+}
+.sl-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem;
+  border: 1px solid var(--sl-edge);
+  border-radius: 0.625rem;
+  max-width: 100%;
+}
+.sl-file > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 18rem;
+}
+.sl-file img {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: cover;
+  border-radius: 0.375rem;
+}
+.sl-compose > .sl-actions {
+  flex-wrap: wrap;
+}

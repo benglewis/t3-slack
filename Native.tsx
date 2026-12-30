@@ -19,6 +19,7 @@ import {
   Mail,
   MailOpen,
   MessageSquareReply,
+  Paperclip,
   Pencil,
   Plug,
   PlugZap,
@@ -50,6 +51,8 @@ const icons = {
   Bold,
   Schedule: CalendarClock,
   Save: Check,
+  "Attach files": Paperclip,
+  "Remove attachment": X,
   "Settle thread": Check,
   "Un-settle thread": Undo2,
   Code,
@@ -122,7 +125,16 @@ export function History({ messages, unread, renderRow, match }) {
     />
   );
 }
-export function Editor({ avatars, editorRef, value, disabled, placeholder, change, send }) {
+export function Editor({
+  hasFiles,
+  avatars,
+  editorRef,
+  value,
+  disabled,
+  placeholder,
+  change,
+  send,
+}) {
   const [cursor, setCursor] = useState(value.length);
   return (
     <SlackMentionContext.Provider value={true}>
@@ -150,7 +162,7 @@ export function Editor({ avatars, editorRef, value, disabled, placeholder, chang
             (list && !event.metaKey && !event.ctrlKey)
           )
             return false;
-          if (!disabled && value.trim()) send();
+          if (!disabled && (hasFiles || value.trim())) send();
           return true;
         }}
       />

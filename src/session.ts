@@ -30,14 +30,14 @@ export async function forget(session: Session) {
     if ((await device())?.id === session.id) await device(null);
   } else if (sessionStorage.getItem(tab) === session.id) sessionStorage.removeItem(tab);
 }
-function post(authorization: string, body: string, keepalive = false) {
+function post(authorization: string, body: string, keepalive = false, timeout = 30000) {
   return fetch("http://127.0.0.1:47477/api", {
     keepalive,
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: authorization },
     body,
     redirect: "error",
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(timeout),
   });
 }
 function encode(bytes: ArrayBuffer) {
@@ -81,5 +81,10 @@ export async function request(session: Session, method: string, params: object) 
     );
     auth += "." + time + "." + nonce + "." + encode(signature);
   }
-  return post(auth, body, method === "saveDraft" && new Blob([body]).size < 60000);
+  return post(
+    auth,
+    body,
+    method === "saveDraft" && new Blob([body]).size < 60000,
+    method === "uploadChunk" ? 150000 : 30000,
+  );
 }

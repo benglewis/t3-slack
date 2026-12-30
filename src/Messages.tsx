@@ -149,6 +149,23 @@ function Picture({
   );
 }
 
+function Attachment({ file, remove }: { file: File; remove?: () => void }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type)) return;
+    const src = URL.createObjectURL(file);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [file]);
+  return (
+    <span className="sl-file">
+      {url && <img src={url} alt="" decoding="async" />}
+      <span title={file.name}>{file.name}</span>
+      {remove && <Action label="Remove attachment" onClick={remove} />}
+    </span>
+  );
+}
+
 export default function Messages(p: Props) {
   const lookup = useMemo(() => {
     const entries = new Map<string, { until: number; value: Promise<string | undefined> }>();
@@ -189,6 +206,8 @@ export default function Messages(p: Props) {
     };
   }, []);
   function switchReply(root?: string) {
+    setScheduling(false);
+    setTime("");
     queued.current?.();
     const next = restore(root);
     bound.current = next.bindings;
@@ -239,6 +258,26 @@ export default function Messages(p: Props) {
   const [scheduling, setScheduling] = useState(false);
   const channel = p.channel.id;
   const target = thread ?? p.threadRoot;
+  const pickerRef = useRef<HTMLInputElement>(null);
+  const [byTarget, setFiles] = useState<Record<string, File[]>>({});
+  const uploads = byTarget[target ?? ""] ?? [];
+  function replaceFiles(files: File[]) {
+    setFiles((previous) => ({ ...previous, [target ?? ""]: files }));
+  }
+  function attach(files: FileList) {
+    if (edit || scheduling || busy) {
+      setError("Attach files to an immediate message or reply.");
+      return;
+    }
+    const next = [...uploads, ...Array.from(files)];
+    if (next.length > 10 || next.some((f) => !f.size || f.size > 25 * 1024 * 1024)) {
+      setError("Choose up to 10 nonempty files, each 25 MiB or smaller.");
+      return;
+    }
+    setError("");
+    replaceFiles(next);
+    input.current?.focus();
+  }
   const recentKey = "slack.emoji:" + p.team + ":" + p.viewer;
   const [recent, setRecent] = useState<string[]>(() =>
     JSON.parse(localStorage.getItem(recentKey) ?? "[]"),
@@ -435,7 +474,7 @@ export default function Messages(p: Props) {
     void run(async () => {
       const text = encodeMentions(draft, bound.current).trim();
       if (!edit && scheduling && !time) throw Error("Choose a delivery time");
-      if (!text) throw Error("Enter a message");
+      if (!text && !uploads.length) throw Error("Enter a message");
       const body = { channel, text, blocks: richText(text) };
       if (!edit) {
         if (queued.current) queued.current();
@@ -448,7 +487,15 @@ export default function Messages(p: Props) {
           thread_ts: target,
           post_at: Math.floor(Date.parse(time) / 1000),
         });
-      else void p.post({ ...body, thread_ts: target, client_msg_id: crypto.randomUUID() });
+      else {
+        void p.post({
+          ...body,
+          uploads: uploads.length ? uploads : undefined,
+          thread_ts: target,
+          client_msg_id: crypto.randomUUID(),
+        });
+        if (uploads.length) replaceFiles([]);
+      }
       if (!edit && time) persist("");
       reset();
     }, !!edit || !!time);
@@ -655,6 +702,9 @@ export default function Messages(p: Props) {
                 <div className="sl-body">
                   {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
                 </div>
+                {local?.uploads?.map((file, i) => (
+                  <Attachment key={i} file={file} />
+                ))}
                 {m.files?.map((f, i) =>
                   f.id && f.mimetype?.startsWith("image/") ? (
                     <Picture key={f.id} file={f} channel={channel} ts={m.ts} api={p.api} />
@@ -701,7 +751,7 @@ export default function Messages(p: Props) {
                   <div className="sl-actions" role="status">
                     {local.failed ? (
                       <>
-                        <span>Delivery unconfirmed</span>
+                        <span>{local.failed}</span>
                         <Action label="Retry send" onClick={() => void p.post(local)} />
                         <Action
                           label="Dismiss message"
@@ -729,7 +779,7 @@ export default function Messages(p: Props) {
                     {m.user === p.viewer && (
                       <Action
                         label="Edit"
-                        disabled={!!draft || busy}
+                        disabled={!!draft || !!uploads.length || busy}
                         onClick={() => {
                           setEdit(m.ts);
                           beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
@@ -813,7 +863,31 @@ export default function Messages(p: Props) {
               ))}
             </div>
           )}
-          <div className="sl-compose" data-chat-composer-form="true">
+          <div
+            className="sl-compose"
+            data-chat-composer-form="true"
+            onPasteCapture={(e) => {
+              if (e.clipboardData.files.length) {
+                e.preventDefault();
+                e.stopPropagation();
+                attach(e.clipboardData.files);
+              }
+            }}
+            onDragOverCapture={(e) => {
+              if (e.dataTransfer.types.includes("Files")) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "copy";
+              }
+            }}
+            onDropCapture={(e) => {
+              if (e.dataTransfer.files.length) {
+                e.preventDefault();
+                e.stopPropagation();
+                attach(e.dataTransfer.files);
+              }
+            }}
+          >
             {(saveFailed || p.draftError) && (
               <div role="alert">Couldn’t sync draft with the companion.</div>
             )}
@@ -828,7 +902,29 @@ export default function Messages(p: Props) {
               </div>
             )}
 
+            <input
+              hidden
+              multiple
+              type="file"
+              ref={pickerRef}
+              onChange={(e) => {
+                if (e.target.files?.length) attach(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            {!!uploads.length && (
+              <div className="sl-files">
+                {uploads.map((file, i) => (
+                  <Attachment
+                    file={file}
+                    key={i + file.name + file.lastModified}
+                    remove={() => replaceFiles(uploads.filter((_, index) => index !== i))}
+                  />
+                ))}
+              </div>
+            )}
             <Editor
+              hasFiles={!!uploads.length}
               avatars={bound.current.map(({ id, label, start }) => ({
                 start,
                 label,
@@ -854,6 +950,13 @@ export default function Messages(p: Props) {
               placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
             />
             <div className="sl-actions">
+              {!edit && !scheduling && (
+                <Action
+                  label="Attach files"
+                  disabled={busy}
+                  onClick={() => pickerRef.current?.click()}
+                />
+              )}
               <Action label="Bold" onClick={() => insert("**", "**")} />
               <Action label="Italic" onClick={() => insert("_", "_")} />
               <Action label="Strike" onClick={() => insert("~~", "~~")} />
@@ -861,7 +964,7 @@ export default function Messages(p: Props) {
               <Action label="Link" onClick={() => insert("[", "](https://)")} />
               {popup("Mention", "mention")}
               {popup("Emoji", "emoji")}
-              {!edit && (
+              {!edit && !uploads.length && (
                 <Action
                   label="Schedule"
                   aria-pressed={scheduling}
@@ -882,7 +985,9 @@ export default function Messages(p: Props) {
               <span style={{ marginLeft: "auto" }}>
                 <Action
                   label={edit ? "Save" : time ? "Schedule" : "Send"}
-                  disabled={!draft.trim() || busy || (!edit && scheduling && !time)}
+                  disabled={
+                    (!draft.trim() && !uploads.length) || busy || (!edit && scheduling && !time)
+                  }
                   onClick={send}
                 />
               </span>

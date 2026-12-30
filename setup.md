@@ -63,7 +63,7 @@ See [Slack’s Socket Mode guide](https://docs.slack.dev/apis/events-api/using-s
 
 ## Image previews, reactions and workspace search
 
-For an existing install, open your app at [Slack Apps](https://api.slack.com/apps). Under **OAuth & Permissions → User Token Scopes**, add `files:read`, `reactions:read` and `search:read` and reinstall the app. These allow previews of files you can access, refreshing reactions, and searching your Slack history. If Slack issues a replacement user token, run `node service.mjs token` and paste it at the hidden prompt. Run `node service.mjs update` and then `node service.mjs pair` to connect the updated companion.
+For an existing install, open your app at [Slack Apps](https://api.slack.com/apps). Under **OAuth & Permissions → User Token Scopes**, add `files:write`, `files:read`, `reactions:read` and `search:read` and reinstall the app. These allow uploads, previews of files you can access, refreshing reactions, and searching your Slack history. If Slack issues a replacement user token, run `node service.mjs token` and paste it at the hidden prompt. Run `node service.mjs update` and then `node service.mjs pair` to connect the updated companion.
 
 Slack image uploads load as their rows enter view. The companion requests a thumbnail when available. Unavailable previews and files over the 8 MiB preview limit fall back to a link.
 
@@ -84,3 +84,9 @@ Drafts stay on the companion machine in `~/.local/share/t3-slack/drafts`, encryp
 ### Open a message in Slack
 
 Click a message timestamp to open it in the Slack app on the companion machine. Use **Settings → General → Slack timestamp links** to toggle this for your account on this device. Links start enabled. If the companion cannot launch Slack, T3 requests the message’s web permalink.
+
+### Attach files
+
+Use the paperclip, paste a screenshot, or drop files into the composer. Review the attachments and press Send with or without a caption. Each immediate message or reply accepts up to 10 nonempty files of up to 25 MiB each. Attachments stay in memory until sent. Switching conversations or reloading can discard unsent selections. Drafts save text only. Scheduling and editing support text only.
+
+Uploads require the Slack **user** scope `files:write`. Add it under **OAuth & Permissions** and reinstall the Slack app to the workspace. If the user token changes, follow the token instructions above.

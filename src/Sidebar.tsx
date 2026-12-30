@@ -109,7 +109,9 @@ export type Outgoing = {
   blocks: NonNullable<SlackMessage["blocks"]>;
   client_msg_id: string;
   confirmed?: string;
-  failed?: boolean;
+  failed?: string;
+  uploads?: File[];
+  fileId?: string;
 };
 
 function draftStore(api: (method: string, params: object) => Promise<unknown>) {
@@ -133,9 +135,35 @@ function draftStore(api: (method: string, params: object) => Promise<unknown>) {
 }
 export type DraftStore = ReturnType<typeof draftStore>;
 
+type SendApi = (
+  method: string,
+  params: object,
+) => Promise<{ ts?: string; id?: string; fileId?: string }>;
+async function upload(file: File, api: SendApi) {
+  let id: string | undefined;
+  const step = 512 * 1024;
+  for (let offset = 0; offset < file.size; offset += step) {
+    const bytes = new Uint8Array(await file.slice(offset, offset + step).arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 16384)
+      binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
+    const result = await api("uploadChunk", {
+      id,
+      name: file.name,
+      size: file.size,
+      offset,
+      data: btoa(binary),
+    });
+    if (result.fileId) return { id: result.fileId, title: file.name };
+    if (!result.id) break;
+    id = result.id;
+  }
+  throw Error("upload_failed");
+}
+
 function useOutbox(
   snapshot: Snapshot | null,
-  api: (method: string, params: object) => Promise<{ ts?: string }>,
+  api: SendApi,
   refresh: () => void,
   drafts: DraftStore,
 ) {
@@ -155,22 +183,41 @@ function useOutbox(
 
   async function post(item: Outgoing) {
     const { channel, thread_ts, text, blocks, client_msg_id } = item;
-    const body = { channel, thread_ts, text, blocks, client_msg_id };
+    const body = { channel, thread_ts, text, blocks, client_msg_id, uploads: item.uploads };
     const same = (entry: Outgoing) => entry.client_msg_id === client_msg_id;
     setItems((list) =>
       list.some(same) ? list.map((entry) => (same(entry) ? body : entry)) : [...list, body],
     );
     try {
-      const result = await api("chat.postMessage", body);
-      if (!result.ts) throw Error("Missing message timestamp");
+      let confirmed: string;
+      if (item.uploads?.length) {
+        const files = [];
+        for (const file of item.uploads) files.push(await upload(file, api));
+        const fileId = files[0].id;
+        setItems((list) => list.map((entry) => (same(entry) ? { ...body, fileId } : entry)));
+        await api("shareFiles", { channel, thread_ts, files, blocks: text ? blocks : undefined });
+        confirmed = fileId;
+      } else {
+        const result = await api("chat.postMessage", {
+          channel,
+          thread_ts,
+          text,
+          blocks,
+          client_msg_id,
+        });
+        if (!result.ts) throw Error("Missing message timestamp");
+        confirmed = result.ts;
+      }
       const key = channel + ":" + (thread_ts ?? "");
       if (drafts.read(key, "").trim() === text)
         void drafts.save(key, "").catch(() => setDraftError(true));
-      setItems((list) =>
-        list.map((entry) => (same(entry) ? { ...body, confirmed: result.ts } : entry)),
-      );
-    } catch {
-      setItems((list) => list.map((entry) => (same(entry) ? { ...body, failed: true } : entry)));
+      setItems((list) => list.map((entry) => (same(entry) ? { ...entry, confirmed } : entry)));
+    } catch (error) {
+      const failed =
+        item.uploads?.length && error instanceof Error && error.message === "missing_scope"
+          ? "Add files:write to Slack user scopes and reinstall the Slack app."
+          : "Delivery unconfirmed";
+      setItems((list) => list.map((entry) => (same(entry) ? { ...entry, failed } : entry)));
     }
     refresh();
   }

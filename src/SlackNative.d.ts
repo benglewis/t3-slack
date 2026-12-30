@@ -7,6 +7,7 @@ export type EditorHandle = {
 };
 export const Action: ComponentType<ButtonHTMLAttributes<HTMLButtonElement> & { label: string }>;
 export const Editor: ComponentType<{
+  hasFiles: boolean;
   avatars: { start: number; label: string; key: string; render: () => HTMLElement }[];
   editorRef: RefObject<EditorHandle | null>;
   value: string;

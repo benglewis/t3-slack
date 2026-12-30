@@ -639,3 +639,75 @@ test("timestamp launches the cached Slack reply in its workspace and rejects unk
   await assert.rejects(dispatch("openMessage", { channel: "C", ts: "3" }), /unknown_message/);
   assert.deepEqual(links, ["slack://channel?team=T&id=C&message=2.000001&thread_ts=1"]);
 });
+
+test("uploads reassemble in order, keep credentials off the upload host and share in a thread", async () => {
+  const shared = [];
+  const client = slackClient("test", async (url, options) => {
+    if (url.hostname === "files.slack.com") {
+      assert.equal(options.headers.Authorization, undefined);
+      assert.deepEqual([...options.body], [1, 2, 3, 4]);
+      return new Response("OK");
+    }
+    const method = url.pathname.split("/").at(-1);
+    const json = (data) => Response.json({ ok: true, ...data });
+    switch (method) {
+      case "auth.test":
+        return json({ user_id: "U", team_id: "T" });
+      case "users.list":
+        return json({ members: [] });
+      case "users.conversations":
+        return json({ channels: [{ id: "C" }] });
+      case "emoji.list":
+        return json({ emoji: {} });
+      case "conversations.info":
+        return json({ channel: { last_read: "1", unread_count_display: 0 } });
+      case "conversations.history":
+        return json({ messages: [] });
+      case "files.getUploadURLExternal":
+        assert.equal(options.body.get("filename"), "a.png");
+        assert.equal(options.body.get("length"), "4");
+        return json({ upload_url: "https://files.slack.com/upload/v1/mock", file_id: "F1" });
+      case "files.completeUploadExternal":
+        shared.push(Object.fromEntries(options.body));
+        return json({});
+      default:
+        assert.fail(method);
+    }
+  });
+  const dispatch = companion(client);
+  await dispatch("snapshot");
+  const { id } = await dispatch("uploadChunk", { name: "a.png", size: 4, offset: 0, data: "AQI=" });
+  await assert.rejects(dispatch("uploadChunk", { id, offset: 1, data: "AwQ=" }), /invalid_offset/);
+  const { fileId } = await dispatch("uploadChunk", { id, offset: 2, data: "AwQ=" });
+  assert.equal(fileId, "F1");
+  assert.equal(shared.length, 0);
+  const files = [{ id: fileId, title: "a.png" }];
+  await dispatch("shareFiles", {
+    files,
+    channel: "C",
+    thread_ts: "1.2",
+    blocks: [{ type: "rich_text" }],
+  });
+  assert.deepEqual(shared, [
+    {
+      channel_id: "C",
+      thread_ts: "1.2",
+      files: JSON.stringify(files),
+      blocks: '[{"type":"rich_text"}]',
+    },
+  ]);
+});
+test("rejects oversized uploads and unexpected upload hosts", async () => {
+  const client = slackClient("test", async () =>
+    Response.json({ ok: true, upload_url: "https://example.org/upload/a", file_id: "F1" }),
+  );
+  const dispatch = companion(client);
+  await assert.rejects(
+    dispatch("uploadChunk", { name: "a", size: 26 * 1024 * 1024, offset: 0, data: "AQ==" }),
+    /invalid_file/,
+  );
+  await assert.rejects(
+    dispatch("uploadChunk", { name: "a", size: 1, offset: 0, data: "AQ==" }),
+    /invalid_upload_url/,
+  );
+});
