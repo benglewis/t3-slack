@@ -234,3 +234,23 @@
 .sl-suggestions button:is(:hover, [aria-selected="true"]) {
   background: var(--accent);
 }
+.sl-forward input {
+  min-width: 0;
+}
+.sl-forward [role="option"] {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  padding: 8px;
+}
+.sl-forward [role="option"][aria-selected="true"] {
+  background: var(--accent);
+}
+.sl-forward [role="option"] span {
+  color: var(--muted-foreground);
+  font-size: 14px;
+}

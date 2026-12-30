@@ -82,3 +82,18 @@ export function groupPosts<
 export function recentEmoji(previous: string[], name: string) {
   return [name, ...previous.filter((item) => item !== name)].slice(0, 16);
 }
+
+export type Destination = { id: string; name: string; direct: boolean };
+export function destinations(rooms: Destination[], query: string) {
+  const input = query.trim().toLowerCase();
+  const terms = input.replace(/^[@#]/, "").trim().split(/\s+/);
+  const prefix: Destination[] = [],
+    others: Destination[] = [];
+  for (const room of rooms) {
+    if ((input.startsWith("#") && room.direct) || (input.startsWith("@") && !room.direct)) continue;
+    const name = room.name.toLowerCase();
+    if (terms.every((t) => name.includes(t) || room.id.toLowerCase() === t))
+      (name.startsWith(terms[0]) ? prefix : others).push(room);
+  }
+  return prefix.concat(others);
+}

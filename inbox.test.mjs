@@ -116,3 +116,15 @@ test("recent emoji promote repeats and keep a bounded list", () => {
     16,
   );
 });
+
+import { destinations } from "./src/inbox.ts";
+test("forward search ranks prefixes and narrows channels and group DMs", () => {
+  const rooms = [
+    { id: "D1", name: "Sam, Alex", direct: true },
+    { id: "C1", name: "alex-team", direct: false },
+  ];
+  assert.deepEqual(destinations(rooms, "Alex"), [rooms[1], rooms[0]]);
+  assert.deepEqual(destinations(rooms, "#AL"), [rooms[1]]);
+  assert.deepEqual(destinations(rooms, "@alex sam"), [rooms[0]]);
+  assert.deepEqual(destinations(rooms, "missing"), []);
+});

@@ -1,3 +1,5 @@
+import { Forward } from "./Forward";
+import type { Destination } from "./inbox";
 import { matchingUsers, mentionAt } from "./mentions";
 import { useMemo, useEffect } from "react";
 import {
@@ -44,7 +46,7 @@ interface Props {
   viewer: string;
   users: Record<string, string>;
   emoji: Record<string, string>;
-  channels: { id: string; name: string }[];
+  channels: Destination[];
   api: (
     method: string,
     params: object,
@@ -130,7 +132,7 @@ export default function Messages(p: Props) {
   const [edit, setEdit] = useState<string>();
   const [thread, setThread] = useState<string>();
   const [time, setTime] = useState("");
-  const [forward, setForward] = useState("");
+
   const [picker, setPicker] = useState("");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -318,10 +320,6 @@ export default function Messages(p: Props) {
     setQuery("");
     requestAnimationFrame(() => el.focus());
   }
-  function toggle(id: string) {
-    setPicker(picker === id ? "" : id);
-    setQuery("");
-  }
   function popup(label: string, id: string, m?: SlackMessage) {
     return (
       <Picker
@@ -333,7 +331,25 @@ export default function Messages(p: Props) {
           setQuery("");
         }}
       >
-        {picker === id && menu(m)}
+        {picker === id &&
+          (label === "Forward" && m ? (
+            <Forward
+              rooms={p.channels}
+              busy={busy}
+              send={(destination) =>
+                void run(async () => {
+                  const { permalink } = await call("chat.getPermalink", {
+                    channel,
+                    message_ts: m.ts,
+                  });
+                  if (!permalink) throw Error("Missing Slack permalink");
+                  await call("chat.postMessage", { channel: destination, text: permalink });
+                })
+              }
+            />
+          ) : (
+            menu(m)
+          ))}
       </Picker>
     );
   }
@@ -486,13 +502,7 @@ export default function Messages(p: Props) {
                     input.current?.focus();
                   }}
                 />
-                <Action
-                  label="Forward"
-                  onClick={() => {
-                    toggle("f" + m.ts);
-                    setForward("");
-                  }}
-                />
+                {popup("Forward", "f" + m.ts, m)}
                 {m.user === p.viewer && (
                   <Action
                     label="Edit"
@@ -508,37 +518,6 @@ export default function Messages(p: Props) {
                 {p.reminder(m)}
                 <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
               </div>
-
-              {picker === "f" + m.ts && (
-                <div className="sl-actions">
-                  <select
-                    aria-label="Forward to"
-                    value={forward}
-                    onChange={(e) => setForward(e.target.value)}
-                  >
-                    <option value="">Choose destination</option>
-                    {p.channels.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  <Action
-                    label="Send"
-                    disabled={!forward || busy}
-                    onClick={() =>
-                      void run(async () => {
-                        const { permalink } = await call("chat.getPermalink", {
-                          channel,
-                          message_ts: m.ts,
-                        });
-                        if (!permalink) throw Error("Missing Slack permalink");
-                        await call("chat.postMessage", { channel: forward, text: permalink });
-                      })
-                    }
-                  />
-                </div>
-              )}
             </article>
           );
         }}
