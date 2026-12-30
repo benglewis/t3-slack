@@ -103,7 +103,7 @@
     margin-block: 12px;
     background: var(--background);
     overflow: auto;
-    max-height: 60%;
+    min-height: 0;
   }
 
   & input,
@@ -141,7 +141,10 @@
 .sl-menu section > div {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
-  max-height: min(160px, 22vh);
+}
+.sl-menu-scroll {
+  max-height: min(340px, 42vh);
+  overscroll-behavior: contain;
   overflow: auto;
 }
 .sl-menu button {
@@ -190,5 +193,44 @@
 }
 
 .sl-messages article[data-match="true"] {
+  background: var(--accent);
+}
+.sl-compose-wrap {
+  position: relative;
+  max-height: 60%;
+  display: flex;
+  flex-direction: column;
+}
+.sl-suggestions {
+  position: absolute;
+  z-index: 20;
+  bottom: 100%;
+  left: max(16px, calc((100% - var(--chat-content-max-width, 840px)) / 2));
+  width: min(380px, calc(100% - 32px));
+  max-height: min(300px, 35vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--background);
+  border: 1px solid var(--sl-edge);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 6px 22px #0002;
+}
+.sl-suggestions button {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.sl-suggestions span {
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+.sl-suggestions button:is(:hover, [aria-selected="true"]) {
   background: var(--accent);
 }

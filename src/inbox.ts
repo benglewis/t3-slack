@@ -60,3 +60,25 @@ export function partitionReminders(saved: Record<string, Reminder>, now: number)
   sleeping.sort((a, b) => a[1].until - b[1].until);
   return { sleeping, due };
 }
+
+export function groupPosts<
+  T extends { ts: string; thread_ts?: string; reply_count?: number; latest_reply?: string },
+>(channel: string, direct: boolean, messages: T[]) {
+  const threads = new Set<string>();
+  if (!direct)
+    for (const m of messages) {
+      if (m.thread_ts && m.thread_ts !== m.ts) threads.add(m.thread_ts);
+      if (m.reply_count || m.latest_reply) threads.add(m.ts);
+    }
+  const groups = new Map<string, T[]>();
+  for (const m of new Map(messages.map((m) => [m.ts, m])).values()) {
+    const root = m.thread_ts || m.ts;
+    const key = threads.has(root) ? root : channel;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(m);
+  }
+  return groups;
+}
+export function recentEmoji(previous: string[], name: string) {
+  return [name, ...previous.filter((item) => item !== name)].slice(0, 16);
+}

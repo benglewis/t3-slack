@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { matchingUsers, mentionAt } from "./mentions";
+import { useMemo, useEffect } from "react";
 import {
   Picker,
   Action,
@@ -33,7 +34,10 @@ export interface SlackMessage {
   }[];
   files?: { id?: string; mimetype?: string; name?: string; permalink?: string }[];
 }
+import { recentEmoji } from "./inbox";
 interface Props {
+  team: string;
+  threadRoot?: string;
   match?: string;
   channel: { id: string; name: string; direct: boolean };
   messages: SlackMessage[];
@@ -134,8 +138,17 @@ export default function Messages(p: Props) {
   const input = useRef<EditorHandle>(null);
   const [scheduling, setScheduling] = useState(false);
   const channel = p.channel.id;
-  const root = p.messages[0];
-  const target = thread ?? (p.channel.direct ? undefined : (root?.thread_ts ?? root?.ts));
+  const target = thread ?? p.threadRoot;
+  const recentKey = "slack.emoji:" + p.team + ":" + p.viewer;
+  const [recent, setRecent] = useState<string[]>(() =>
+    JSON.parse(localStorage.getItem(recentKey) ?? "[]"),
+  );
+  const [limit, setLimit] = useState(120);
+  function remember(name: string) {
+    const next = recentEmoji(recent, name);
+    setRecent(next);
+    localStorage.setItem(recentKey, JSON.stringify(next));
+  }
 
   function emoji(name: string, tone?: number) {
     const [base, modifier] = name.split("::skin-tone-");
@@ -241,6 +254,7 @@ export default function Messages(p: Props) {
     }
   }
   function reset() {
+    complete(null);
     setDraft("");
     setScheduling(false);
     setTime("");
@@ -268,7 +282,30 @@ export default function Messages(p: Props) {
     const mine = m.reactions?.find((r) => r.name === name)?.users?.includes(p.viewer);
     void run(async () => {
       await call(mine ? "reactions.remove" : "reactions.add", { channel, timestamp: m.ts, name });
+      if (!mine) remember(name);
     });
+  }
+  const [completion, complete] = useState<ReturnType<typeof mentionAt>>(null);
+  const [active, highlight] = useState(0);
+  const [shown, show] = useState(40);
+  const options = useMemo(
+    () => (completion ? matchingUsers(p.users, completion.term) : []),
+    [p.users, completion],
+  );
+  const chosen = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    chosen.current?.scrollIntoView({ block: "nearest" });
+  }, [active, completion]);
+  function choose(id: string) {
+    if (!completion || !input.current) return;
+    const tail = draft.slice(completion.end);
+    const before =
+      draft.slice(0, completion.start) + "<@" + id + ">" + (/^[\s.,!?;:)]/.test(tail) ? "" : " ");
+    const next = before + tail;
+    input.current.requestSelectionRange(next, { start: before.length, end: before.length });
+    complete(null);
+    setDraft(next);
+    input.current.focus();
   }
   function insert(value: string, after = "") {
     const el = input.current;
@@ -291,6 +328,7 @@ export default function Messages(p: Props) {
         label={label}
         open={picker === id}
         onOpenChange={(open) => {
+          setLimit(120);
           setPicker((current) => (open ? id : current === id ? "" : current));
           setQuery("");
         }}
@@ -302,35 +340,20 @@ export default function Messages(p: Props) {
   function menu(m?: SlackMessage) {
     const people = picker === "mention";
     const term = query.trim().toLowerCase().replace(/^:|:$/g, "");
-    const names = (list: string[]) =>
-      list.filter((n) => n.toLowerCase().includes(term)).slice(0, 80);
+    const names = people
+      ? []
+      : [...new Set([...Object.keys(p.emoji), ...standard.keys()])].filter((id) =>
+          id.toLowerCase().includes(term),
+        );
+    const favorites = recent.filter((id) => names.includes(id));
     const groups = people
-      ? [
-          {
-            title: "People",
-            ids: Object.keys(p.users)
-              .filter((u) => p.users[u].toLowerCase().includes(term))
-              .slice(0, 80),
-          },
-        ]
+      ? [{ title: "People", ids: matchingUsers(p.users, term).slice(0, limit) }]
       : [
+          { title: "Recently used", ids: favorites },
           {
-            title: "Emoji",
-            ids: names([
-              ...new Set([
-                "+1",
-                "heart",
-                "eyes",
-                "tada",
-                "rocket",
-                "white_check_mark",
-                "smile",
-                "joy",
-                ...standard.keys(),
-              ]),
-            ]),
+            title: "All emoji",
+            ids: names.filter((id) => !favorites.includes(id)).slice(0, limit),
           },
-          { title: "Workspace", ids: names(Object.keys(p.emoji)) },
         ];
     return (
       <div className="sl-menu" data-people={people}>
@@ -339,35 +362,48 @@ export default function Messages(p: Props) {
           aria-label={people ? "Find a person" : "Find emoji"}
           placeholder={people ? "Find a person" : "Find emoji"}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setLimit(120);
+            setQuery(e.target.value);
+          }}
         />
-        {groups.map(
-          (g) =>
-            g.ids.length > 0 && (
-              <section key={g.title}>
-                <strong>{g.title}</strong>
-                <div>
-                  {g.ids.map((id) => (
-                    <button
-                      type="button"
-                      key={id}
-                      aria-label={people ? p.users[id] : id}
-                      title={people ? p.users[id] : id}
-                      onClick={() =>
-                        people
-                          ? insert("<@" + id + "> ")
-                          : m
-                            ? react(m, id)
-                            : insert(":" + id + ":")
-                      }
-                    >
-                      {people ? p.users[id] : emoji(id)}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ),
-        )}
+        <div
+          key={term}
+          className="sl-menu-scroll"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) setLimit((n) => n + 120);
+          }}
+        >
+          {groups.map(
+            (g) =>
+              g.ids.length > 0 && (
+                <section key={g.title}>
+                  <strong>{g.title}</strong>
+                  <div>
+                    {g.ids.map((id) => (
+                      <button
+                        type="button"
+                        key={id}
+                        aria-label={people ? p.users[id] : id}
+                        title={people ? p.users[id] : id}
+                        onClick={() => {
+                          if (people) insert("<@" + id + "> ");
+                          else if (m) react(m, id);
+                          else {
+                            remember(id);
+                            insert(":" + id + ":");
+                          }
+                        }}
+                      >
+                        {people ? p.users[id] : emoji(id)}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ),
+          )}
+        </div>
         {groups.every((g) => !g.ids.length) && <p>No matches</p>}
       </div>
     );
@@ -507,61 +543,125 @@ export default function Messages(p: Props) {
           );
         }}
       />
-      <div className="sl-compose" data-chat-composer-form="true">
-        {error && <div role="alert">{error}</div>}
-        {(edit || thread) && (
-          <div>
-            {edit
-              ? "Editing message"
-              : "Replying to " +
-                (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
-            <Action label="Cancel" onClick={() => (edit ? reset() : setThread(undefined))} />
+      <div
+        className="sl-compose-wrap"
+        onBlur={(e) => {
+          if (e.target.isContentEditable) complete(null);
+        }}
+        onKeyDownCapture={(e) => {
+          if (
+            !options.length ||
+            e.nativeEvent.isComposing ||
+            e.metaKey ||
+            e.ctrlKey ||
+            e.altKey ||
+            e.shiftKey
+          )
+            return;
+          if (!["ArrowDown", "ArrowUp", "Escape", "Enter", "Tab"].includes(e.key)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === "Escape") complete(null);
+          else if (e.key === "Enter" || e.key === "Tab") choose(options[active]);
+          else {
+            const next = Math.max(
+              0,
+              Math.min(options.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)),
+            );
+            show((n) => Math.max(n, next + 1));
+            highlight(next);
+          }
+        }}
+      >
+        {options.length > 0 && (
+          <div
+            className="sl-suggestions"
+            role="listbox"
+            aria-label="Slack users"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) show((n) => n + 40);
+            }}
+          >
+            {options.slice(0, shown).map((id, i) => (
+              <button
+                key={id}
+                ref={active === i ? chosen : null}
+                type="button"
+                tabIndex={-1}
+                role="option"
+                aria-selected={active === i}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => choose(id)}
+              >
+                {p.users[id]} <span>{id}</span>
+              </button>
+            ))}
           </div>
         )}
+        <div className="sl-compose" data-chat-composer-form="true">
+          {error && <div role="alert">{error}</div>}
+          {(edit || thread) && (
+            <div>
+              {edit
+                ? "Editing message"
+                : "Replying to " +
+                  (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
+              <Action label="Cancel" onClick={() => (edit ? reset() : setThread(undefined))} />
+            </div>
+          )}
 
-        <div className="sl-actions">
-          <Action label="Bold" onClick={() => insert("**", "**")} />
-          <Action label="Italic" onClick={() => insert("_", "_")} />
-          <Action label="Strike" onClick={() => insert("~~", "~~")} />
-          <Action label="Code" onClick={() => insert("`", "`")} />
-          <Action label="Link" onClick={() => insert("[", "](https://)")} />
-          {popup("Mention", "mention")}
-          {popup("Emoji", "emoji")}
-        </div>
-        <Editor
-          editorRef={input}
-          disabled={busy}
-          value={draft}
-          change={setDraft}
-          send={send}
-          placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
-        />
-        <div className="sl-actions">
-          {!edit && (
-            <Action
-              label="Schedule"
-              aria-pressed={scheduling}
-              onClick={() => {
-                setScheduling(!scheduling);
-                setTime("");
-              }}
-            />
-          )}
-          {!edit && scheduling && (
-            <input
-              aria-label="Schedule message"
-              type="datetime-local"
-              value={time}
-              onChange={(e) => setTime(e.target.value)}
-            />
-          )}
-          <span style={{ marginLeft: "auto" }}>
-            <Action
-              label={edit ? "Save" : time ? "Schedule" : "Send"}
-              disabled={!draft.trim() || busy || (!edit && scheduling && !time)}
-              onClick={send}
-            />
-          </span>
+          <div className="sl-actions">
+            <Action label="Bold" onClick={() => insert("**", "**")} />
+            <Action label="Italic" onClick={() => insert("_", "_")} />
+            <Action label="Strike" onClick={() => insert("~~", "~~")} />
+            <Action label="Code" onClick={() => insert("`", "`")} />
+            <Action label="Link" onClick={() => insert("[", "](https://)")} />
+            {popup("Mention", "mention")}
+            {popup("Emoji", "emoji")}
+          </div>
+          <Editor
+            editorRef={input}
+            disabled={busy}
+            value={draft}
+            change={(text, caret) => {
+              setDraft(text);
+              const candidate = mentionAt(text, caret);
+              const range = candidate && input.current?.readSelectionRange();
+              complete(range && range.start !== range.end ? null : candidate);
+              highlight(0);
+              show(40);
+            }}
+            send={send}
+            placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
+          />
+          <div className="sl-actions">
+            {!edit && (
+              <Action
+                label="Schedule"
+                aria-pressed={scheduling}
+                onClick={() => {
+                  setScheduling(!scheduling);
+                  setTime("");
+                }}
+              />
+            )}
+            {!edit && scheduling && (
+              <input
+                aria-label="Schedule message"
+                type="datetime-local"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+              />
+            )}
+            <span style={{ marginLeft: "auto" }}>
+              <Action
+                label={edit ? "Save" : time ? "Schedule" : "Send"}
+                disabled={!draft.trim() || busy || (!edit && scheduling && !time)}
+                onClick={send}
+              />
+            </span>
+          </div>
         </div>
       </div>
     </div>

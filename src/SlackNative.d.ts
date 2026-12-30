@@ -11,7 +11,7 @@ export const Editor: ComponentType<{
   value: string;
   disabled: boolean;
   placeholder: string;
-  change: (s: string) => void;
+  change: (s: string, caret: number) => void;
   send: () => void;
 }>;
 export const History: ComponentType<{

@@ -63,3 +63,56 @@ test("local snoozes wake at the deadline and after resuming without losing messa
   assert.deepEqual(partitionReminders(saved, 500).due, Object.entries(saved));
   assert.deepEqual(partitionReminders({}, 500).due, []);
 });
+
+import { mentionAt, matchingUsers } from "./src/mentions.ts";
+test("workspace mentions match at the caret without matching email or existing Slack tokens", () => {
+  assert.deepEqual(mentionAt("@", 1), { start: 0, end: 1, term: "" });
+  assert.deepEqual(mentionAt("Hi (@Zoë) next", 7), { start: 4, end: 8, term: "zo" });
+  assert.equal(mentionAt("me@example", 10), null);
+  assert.equal(mentionAt("<@U12>", 5), null);
+  assert.deepEqual(matchingUsers({ U1: "Other Ben", U2: "Ben", U3: "Ben" }, "ben"), [
+    "U2",
+    "U3",
+    "U1",
+  ]);
+  assert.equal(
+    matchingUsers(
+      Object.fromEntries(Array.from({ length: 500 }, (_, i) => ["U" + i, "Person " + i])),
+      "",
+    ).length,
+    500,
+  );
+});
+
+import { groupPosts, recentEmoji } from "./src/inbox.ts";
+test("standalone channel posts share a timeline and each discussion has one row", () => {
+  const posts = [
+    { ts: "1" },
+    { ts: "2" },
+    { ts: "3", thread_ts: "1" },
+    { ts: "4", reply_count: 3 },
+    { ts: "5" },
+    { ts: "3", thread_ts: "1" },
+  ];
+  const groups = groupPosts("C", false, posts);
+  assert.deepEqual([...groups.keys()], ["1", "C", "4"]);
+  assert.deepEqual(
+    groups.get("C").map((m) => m.ts),
+    ["2", "5"],
+  );
+  assert.deepEqual(
+    groups.get("1").map((m) => m.ts),
+    ["1", "3"],
+  );
+  assert.equal(groupPosts("D", true, posts).size, 1);
+});
+test("recent emoji promote repeats and keep a bounded list", () => {
+  assert.deepEqual(recentEmoji(["wave", "custom"], "custom"), ["custom", "wave"]);
+  assert.equal(
+    recentEmoji(
+      Array.from({ length: 20 }, (_, i) => String(i)),
+      "wave",
+    ).length,
+    16,
+  );
+});

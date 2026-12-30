@@ -18,7 +18,7 @@ import {
 } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
 import { useReads } from "./reads";
-import { interleave, filters, inPane, type Pane, type Preferences } from "./inbox";
+import { groupPosts, interleave, filters, inPane, type Pane, type Preferences } from "./inbox";
 import "./sidebar.css";
 import { useSnoozes } from "./snoozes";
 import type { Reminder } from "./inbox";
@@ -49,23 +49,19 @@ const defaults: Preferences = {
 function rows(data: Snapshot) {
   return data.channels
     .flatMap((channel) => {
-      const groups = new Map<string, SlackMessage[]>();
-      for (const msg of channel.messages) {
-        const key = channel.direct ? channel.id : msg.thread_ts || msg.ts;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key)!.push(msg);
-      }
+      const groups = groupPosts(channel.id, channel.direct, channel.messages);
       return Array.from(groups, ([key, messages]) => {
         messages.sort((a, b) => a.ts.localeCompare(b.ts));
         const last = messages[messages.length - 1];
         const title = channel.direct ? channel.name : "#" + channel.name;
         const preview =
-          (channel.direct ? last : messages[0]).text?.replace(
+          (key === channel.id ? last : messages[0]).text?.replace(
             /<@(\w+)>/g,
             (_, id) => "@" + (data.users[id] || id),
           ) || "Attachment";
         return {
           id: channel.id + ":" + key,
+          threadRoot: key === channel.id ? undefined : key,
           channel,
           messages,
           title,
@@ -80,6 +76,9 @@ function rows(data: Snapshot) {
     .sort((a, b) => b.latest.localeCompare(a.latest));
 }
 
+function findMessageRow(all: ReturnType<typeof rows>, channel: string, ts: string) {
+  return all.find((row) => row.channel.id === channel && row.messages.some((m) => m.ts === ts));
+}
 function useInbox() {
   const [token, setToken] = useState("");
   const [snapshot, setData] = useState<Snapshot | null>(null);
@@ -219,14 +218,17 @@ export function SlackProvider({ children }: { children: ReactNode }) {
 export function SlackContent({ children }: { children: ReactNode }) {
   const state = useContext(Context)!;
   const { selected, select, snapshot, all, reads } = state;
-  const row = all.find((r) => r.id === selected);
+  const row =
+    (state.match?.ts && selected
+      ? findMessageRow(all, selected.split(":")[0], state.match.ts)
+      : undefined) ?? all.find((r) => r.id === selected);
   if (!row || !snapshot) return children;
   return (
     <SidebarInset>
       <header data-chat-header className="sl-topbar">
         <Action label="Back" onClick={() => select("")} />
         <strong>{row.title}</strong>
-        {row.channel.direct && row.channel.before && (
+        {!row.threadRoot && row.channel.before && (
           <Action
             label="Load older messages"
             disabled={!!state.fetching}
@@ -246,6 +248,8 @@ export function SlackContent({ children }: { children: ReactNode }) {
         match={state.match?.id === row.id ? state.match.ts : undefined}
         channel={row.channel}
         messages={row.messages}
+        team={snapshot.team}
+        threadRoot={row.threadRoot}
         viewer={snapshot.viewer}
         users={snapshot.users}
         emoji={snapshot.emoji}
@@ -456,10 +460,16 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       vips,
     );
   }
+  const hidden = new Set(
+    Object.entries(reminders.saved).map(
+      ([id, value]) => findMessageRow(all, value.channel, value.ts)?.id ?? id,
+    ),
+  );
   const woke =
     regular && setting.visible
       ? reminders.due.filter(([id, value]) => {
-          const row = all.find((row) => row.id === id);
+          const row =
+            findMessageRow(all, value.channel, value.ts) ?? all.find((row) => row.id === id);
           if (row) return matches(row.channel, row.messages, true);
           const room = snapshot.channels.find((c) => c.id === value.channel);
           return setting.filter === "all" || (!!room && matches(room, [{ ts: value.ts }], true));
@@ -467,7 +477,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       : [];
   const items = all.filter(
     (row) =>
-      !reminders.saved[row.id] &&
+      !hidden.has(row.id) &&
       (regular || !older || row.channel.id === older) &&
       matches(row.channel, row.messages),
   );
@@ -559,8 +569,8 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                 onClick={() => {
                   select(row.id);
                   const root = row.messages[0];
-                  if (!row.channel.direct && (root.reply_count ?? 0) > row.messages.length - 1)
-                    void loadHistory(row.channel.id, root.ts);
+                  if (row.threadRoot && (root.reply_count ?? 0) > row.messages.length - 1)
+                    void loadHistory(row.channel.id, row.threadRoot);
                 }}
               >
                 <span>
@@ -573,22 +583,21 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                   {row.title}
                 </span>
                 <small>
-                  {regular
+                  {regular && !row.threadRoot
                     ? (
                         row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))?.text ||
                         "Attachment"
                       ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
                     : row.preview}
                 </small>
-                {!row.channel.direct &&
-                  (row.messages.length > 1 || !!row.messages[0].reply_count) && (
-                    <small>
-                      ↳ {row.messages[0].reply_count ?? row.messages.length - 1}{" "}
-                      {(row.messages[0].reply_count ?? row.messages.length - 1) === 1
-                        ? "reply"
-                        : "replies"}
-                    </small>
-                  )}
+                {row.threadRoot && (row.messages.length > 1 || !!row.messages[0].reply_count) && (
+                  <small>
+                    ↳ {row.messages[0].reply_count ?? row.messages.length - 1}{" "}
+                    {(row.messages[0].reply_count ?? row.messages.length - 1) === 1
+                      ? "reply"
+                      : "replies"}
+                  </small>
+                )}
               </button>
               <ReminderButton id={row.id} target={target(row.channel.id, row.messages.at(-1)!)} />
             </div>,
@@ -632,7 +641,9 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
   for (const hit of remote) {
     const room = channels.get(hit.channel);
     if (!room) continue;
-    const key = room.id + ":" + (room.direct ? room.id : hit.root);
+    const key =
+      findMessageRow(all, room.id, hit.ts)?.id ??
+      room.id + ":" + (room.direct ? room.id : hit.root);
     if (!hits.has(key)) hits.set(key, hit);
   }
   async function run(task: () => Promise<void>) {

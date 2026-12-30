@@ -123,9 +123,9 @@ export function Editor({ editorRef, value, disabled, placeholder, change, send }
       ariaLabel={placeholder}
       placeholder={placeholder}
       onPaste={() => {}}
-      onChange={(text, position) => {
+      onChange={(text, position, expanded) => {
         setCursor(position);
-        change(text);
+        change(text, expanded);
       }}
       onCommandKeyDown={(key, event, list) => {
         if (
