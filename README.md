@@ -21,7 +21,7 @@ Save drafts. In T3 Code choose **View → Use Custom Frontend…**, select the p
 
 ## Using the inbox
 
-Each DM or group DM has one row. Standalone posts share one row per channel. Each post with replies gets its own discussion row. Use Reply on a standalone post to start a discussion. Unread conversations appear alongside active agent threads in order of latest activity. Expand **Settled** for the same ordering across read Slack conversations and settled agent threads. Pinned, Working and Snoozed stay separate. Groups and project folders move as units. In each section the Slack button toggles visibility and the adjacent menu independently selects all Slack, DMs and mentions, VIPs, DMs, or channels. Star a sender in a message to make them a VIP. Filters consider the whole conversation, including replies.
+Each DM or group DM has one row. Standalone posts share one row per channel. Each post with replies gets its own discussion row. Use Reply on a standalone post to start a discussion. Unread conversations appear alongside active agent threads in order of latest activity. Expand **Settled** for the same ordering across read Slack conversations and settled agent threads. Pinned, Working and Snoozed stay separate. Groups and project folders move as units. In each section the Slack button toggles visibility and the adjacent menu independently selects all Slack, DMs and mentions, VIPs, DMs, or channels. Hover over an author’s avatar or name to see their title, local time and status when available. Choose the star beside their name to toggle VIP. You can also focus or tap the author to reveal the star. A green dot means Slack reported the author active, a hollow dot means away and no dot means unknown. Presence checks are limited to 30 per minute across visible authors. Filters consider the whole conversation, including replies.
 
 Use sidebar search to find loaded Slack conversations by name, author or message. Choose **Search Slack** to send the query to Slack and include older results from joined conversations. Back and Forward revisit Slack threads and search matches.
 
@@ -35,7 +35,7 @@ Run `npm run check` and `npm test`. Tests use synthetic data. Verify against a t
 
 ### Mention someone
 
-Type `@` in a message or reply to browse the workspace directory. Start typing their Slack display name or user ID to narrow the list. Choose with ↑ or ↓ and Enter or Tab, or click a result. Escape closes suggestions. The composer inserts a Slack user reference, which becomes a mention when sent.
+Type `@` in a message or reply to browse the workspace directory. Start typing their Slack display name or user ID to narrow the list. Choose with ↑ or ↓ and Enter or Tab, or click a result. Escape closes suggestions. The composer displays the person’s avatar and name while preserving their Slack identity when sent.
 
 ### Snooze a Slack thread
 

@@ -426,6 +426,7 @@ export function companion(call, { cache, socket, now = Date.now } = {}) {
       : await call("auth.test");
     const saved = !identity ? cache?.read("directory") : undefined;
     if (
+      saved?.identity?.profiles &&
       saved?.identity?.team === auth.team_id &&
       saved.identity.viewer === auth.user_id &&
       now() - saved.at < 3600000
@@ -450,7 +451,26 @@ export function companion(call, { cache, socket, now = Date.now } = {}) {
           .filter((u) => u.profile?.image_48 || u.profile?.image_72)
           .map((u) => [u.id, u.profile.image_48 || u.profile.image_72]),
       );
-      identity = { viewer: auth.user_id, team: auth.team_id, users, avatars, emoji: emoji.emoji };
+      const profiles = Object.fromEntries(
+        members.map((u) => [
+          u.id,
+          {
+            title: u.profile?.title,
+            zone: u.tz,
+            status: u.profile?.status_text,
+            emoji: u.profile?.status_emoji,
+            expires: u.profile?.status_expiration,
+          },
+        ]),
+      );
+      identity = {
+        viewer: auth.user_id,
+        team: auth.team_id,
+        users,
+        avatars,
+        profiles,
+        emoji: emoji.emoji,
+      };
       profileAt = now();
       try {
         cache?.write("directory", { identity, at: profileAt });
@@ -516,6 +536,8 @@ export function companion(call, { cache, socket, now = Date.now } = {}) {
     directory = now();
   }
 
+  const presences = new Map();
+  let checks = [];
   let loading;
   return async (method, params = {}) => {
     if (method === "snapshot") {
@@ -546,6 +568,24 @@ export function companion(call, { cache, socket, now = Date.now } = {}) {
         errors: [...errors.values(), ...(cacheError ? ["Local cache unavailable"] : [])],
         socketMode: socket ? (live ? "connected" : "reconnecting") : "off",
       };
+    }
+    if (method === "presence") {
+      const user = params.user;
+      if (!identity || typeof user !== "string" || !Object.hasOwn(identity.users, user))
+        throw Error("unknown_user");
+      const previous = presences.get(user);
+      if (previous && previous.until > now()) return previous.value;
+      checks = checks.filter((at) => at > now() - 60000);
+      if (checks.length >= 30) return { ok: true };
+      checks.push(now());
+      const value = call("users.getPresence", { user })
+        .then(({ presence }) => ({
+          ok: true,
+          presence: ["active", "away"].includes(presence) ? presence : undefined,
+        }))
+        .catch(() => ({ ok: true }));
+      presences.set(user, { until: now() + 55000, value });
+      return value;
     }
     if (method === "search") {
       if (typeof params.query !== "string" || !params.query.trim() || params.query.length > 1000)

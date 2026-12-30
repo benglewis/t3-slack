@@ -103,3 +103,38 @@ writeFileSync(
 );
 writeFileSync(file, sidebar);
 writeFileSync(layout, code);
+
+const composer = resolve(dir, "ComposerPromptEditorTiptap.tsx");
+code = readFileSync(composer, "utf8");
+if (!code.includes("slackAvatars?")) {
+  insert(
+    "export interface ComposerPromptEditorProps {",
+    `export interface ComposerPromptEditorProps {
+ slackAvatars?: readonly { start:number; label:string; key:string; render:()=>HTMLElement }[];`,
+  );
+  insert(
+    "  const readSnapshot = () => {",
+    `  useLayoutEffect(() => {
+    if (!editor?.isInitialized || !props.slackAvatars) return;
+    const avatars = props.slackAvatars;
+    editor.view.setProps({
+      decorations(state) {
+        if (!avatars.length) return null;
+        const map = serializeEditorDoc(state.doc);
+        const decorations: Decoration[] = [];
+        for (const avatar of avatars) {
+          const offset = serializedMarkdownOffset(value, map.value, avatar.start);
+          if (!map.value.startsWith(avatar.label, offset)) continue;
+          const from = flatToPm(map, markdownToFlat(map, offset));
+          const to = flatToPm(map, markdownToFlat(map, offset + avatar.label.length));
+          decorations.push(Decoration.widget(from, avatar.render, {key:avatar.key,side:-1,ignoreSelection:true}));
+          decorations.push(Decoration.inline(from,to,{class:"sl-bound-mention"}));
+        }
+        return DecorationSet.create(state.doc, decorations);
+      }
+    });
+  }, [editor, props.slackAvatars, value]);
+  const readSnapshot = () => {`,
+  );
+  writeFileSync(composer, code);
+}

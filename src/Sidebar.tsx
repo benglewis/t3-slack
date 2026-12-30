@@ -1,3 +1,4 @@
+import type { Profile } from "./Author";
 import { Avatar } from "./Avatar";
 import { displayNames } from "./mentions";
 import { RateNotice } from "./SlackNative";
@@ -47,6 +48,7 @@ type Channel = {
   messages: SlackMessage[];
 };
 type Snapshot = {
+  profiles?: Record<string, Profile>;
   socketMode?: "connected" | "reconnecting" | "off";
   avatars?: Record<string, string>;
   team: string;
@@ -328,6 +330,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
         team={snapshot.team}
         threadRoot={row.threadRoot}
         viewer={snapshot.viewer}
+        profiles={snapshot.profiles}
         avatars={snapshot.avatars}
         users={snapshot.users}
         emoji={snapshot.emoji}

@@ -7,6 +7,7 @@ export type EditorHandle = {
 };
 export const Action: ComponentType<ButtonHTMLAttributes<HTMLButtonElement> & { label: string }>;
 export const Editor: ComponentType<{
+  avatars: { start: number; label: string; key: string; render: () => HTMLElement }[];
   editorRef: RefObject<EditorHandle | null>;
   value: string;
   disabled: boolean;
@@ -59,3 +60,4 @@ export const ConversationRow: ComponentType<{
 }>;
 export const SlackTimestamp: ComponentType<{ createdAt: string }>;
 export const RateNotice: ComponentType<{ label: string }>;
+export const ProfileTrigger: ComponentType<{ name: string; label: ReactNode; children: ReactNode }>;

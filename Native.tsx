@@ -113,10 +113,11 @@ export function History({ messages, unread, renderRow, match }) {
     />
   );
 }
-export function Editor({ editorRef, value, disabled, placeholder, change, send }) {
+export function Editor({ avatars, editorRef, value, disabled, placeholder, change, send }) {
   const [cursor, setCursor] = useState(value.length);
   return (
     <ComposerPromptEditorTiptap
+      slackAvatars={avatars}
       editorRef={editorRef}
       value={value}
       cursor={Math.min(value.length, cursor)}
@@ -273,6 +274,18 @@ export function RateNotice({ label }) {
       render={<button type="button" aria-label={label} className="sl-rate" />}
     >
       <CircleAlert size={15} />
+    </SharedTooltipTrigger>
+  );
+}
+
+export function ProfileTrigger({ name, label, children }) {
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      align="start"
+      render={<button type="button" aria-label={name} onClick={(e) => e.currentTarget.focus()} />}
+    >
+      {children}
     </SharedTooltipTrigger>
   );
 }

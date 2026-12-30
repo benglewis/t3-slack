@@ -553,3 +553,35 @@ test("restart uses cached directory and recent quiet rooms only after membership
   assert.equal(restored.channels[0].complete, false);
   assert.equal(cache.read("B"), undefined);
 });
+
+test("profile cards share presence checks and bound requests even in busy timelines", async () => {
+  let count = 0;
+  const dispatch = companion(async (method) => {
+    if (method === "auth.test") return { user_id: "U0", team_id: "T" };
+    if (method === "users.conversations") return { channels: [] };
+    if (method === "emoji.list") return { emoji: {} };
+    if (method === "users.list")
+      return {
+        members: Array.from({ length: 35 }, (_, i) => ({
+          id: "U" + i,
+          tz: "Europe/London",
+          profile: { title: "Engineer", status_text: "In a meeting" },
+        })),
+      };
+    if (method === "users.getPresence") {
+      count++;
+      return { presence: "active" };
+    }
+    assert.fail(method);
+  });
+  const snapshot = await dispatch("snapshot");
+  assert.equal(snapshot.profiles.U0.status, "In a meeting");
+  assert.equal(snapshot.profiles.U0.zone, "Europe/London");
+  const get = (user) => dispatch("presence", { user });
+  const results = await Promise.all([get("U0"), get("U0")]);
+  assert.equal(results[0].presence, "active");
+  assert.equal(count, 1);
+  await Promise.all(Array.from({ length: 35 }, (_, i) => get("U" + i)));
+  assert.equal(count, 30);
+  await assert.rejects(get("unknown"), /unknown_user/);
+});

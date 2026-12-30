@@ -1,4 +1,5 @@
-import { Avatar } from "./Avatar";
+import { Author, type Profile } from "./Author";
+import { Avatar, mentionAvatar } from "./Avatar";
 import { Forward } from "./Forward";
 import type { Destination } from "./inbox";
 import { displayNames, editMentions, encodeMentions, matchingUsers, mentionAt } from "./mentions";
@@ -41,6 +42,7 @@ export interface SlackMessage {
 }
 import { recentEmoji } from "./inbox";
 interface Props {
+  profiles?: Record<string, Profile>;
   avatars?: Record<string, string>;
   team: string;
   threadRoot?: string;
@@ -54,7 +56,13 @@ interface Props {
   api: (
     method: string,
     params: object,
-  ) => Promise<{ ok: boolean; error?: string; permalink?: string; image?: Blob }>;
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    permalink?: string;
+    presence?: string;
+    image?: Blob;
+  }>;
   refresh: () => void;
   vips: Set<string>;
   toggleVip: (id: string) => void;
@@ -132,6 +140,17 @@ function Picture({
 }
 
 export default function Messages(p: Props) {
+  const lookup = useMemo(() => {
+    const entries = new Map<string, { until: number; value: Promise<string | undefined> }>();
+    const api = p.api;
+    return (user: string) => {
+      const previous = entries.get(user);
+      if (previous && previous.until > Date.now()) return previous.value;
+      const value = api("presence", { user }).then((r) => r.presence);
+      entries.set(user, { value, until: Date.now() + 55000 });
+      return value;
+    };
+  }, [p.api]);
   const [draft, write] = useState("");
   const bound = useRef<Parameters<typeof encodeMentions>[1]>([]);
   function setDraft(next: string, caret?: number) {
@@ -474,7 +493,7 @@ export default function Messages(p: Props) {
                       >
                         {people ? (
                           <>
-                            <Avatar name={p.users[id]} url={p.avatars?.[id]} />
+                            <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
                             {p.users[id]}
                           </>
                         ) : (
@@ -512,9 +531,18 @@ export default function Messages(p: Props) {
               className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
             >
               <header>
-                <Avatar size={30} name={author} url={p.avatars?.[m.user ?? ""]} />
                 <MessageAuthorHeading>{author}</MessageAuthorHeading>
-                <strong>{author}</strong>
+                <Author
+                  key={m.user ?? author}
+                  id={m.user}
+                  name={author}
+                  url={p.avatars?.[m.user ?? ""]}
+                  profile={p.profiles?.[m.user ?? ""]}
+                  lookup={lookup}
+                  vip={!!m.user && p.vips.has(m.user)}
+                  toggle={() => m.user && p.toggleVip(m.user)}
+                  emoji={emoji}
+                />
                 {p.unread(m.ts) && <span className="sl-unread">Unread</span>}
               </header>
               <div className="sl-body">
@@ -563,13 +591,6 @@ export default function Messages(p: Props) {
                 </div>
               )}
               <div className="sl-actions">
-                {m.user && (
-                  <Action
-                    label="Toggle VIP"
-                    aria-pressed={p.vips.has(m.user)}
-                    onClick={() => p.toggleVip(m.user!)}
-                  />
-                )}
                 <SlackTimestamp createdAt={new Date(Number(m.ts) * 1000).toISOString()} />
 
                 {popup("React", m.ts, m)}
@@ -652,7 +673,7 @@ export default function Messages(p: Props) {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(id)}
               >
-                <Avatar name={p.users[id]} url={p.avatars?.[id]} />
+                <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
                 {p.users[id]} <span>{id}</span>
               </button>
             ))}
@@ -671,6 +692,12 @@ export default function Messages(p: Props) {
           )}
 
           <Editor
+            avatars={bound.current.map(({ id, label, start }) => ({
+              start,
+              label,
+              key: JSON.stringify([id, label, p.avatars?.[id]]),
+              render: () => mentionAvatar(label.slice(1), p.avatars?.[id]),
+            }))}
             editorRef={input}
             disabled={busy}
             value={draft}

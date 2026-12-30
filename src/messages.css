@@ -13,25 +13,14 @@
     width: min(calc(100% - 32px), var(--chat-content-max-width, 840px));
     margin-inline: auto;
   }
-  & article[data-own="true"] .sl-body {
-    background: var(--color-message, var(--muted));
-    color: var(--color-message-foreground);
-    max-width: 80%;
-    border-radius: 16px;
-    padding: 10px 14px;
-    width: fit-content;
-    margin-left: auto;
-  }
-  & article[data-own="true"] :is(header, .sl-actions) {
-    justify-content: flex-end;
-  }
   & article {
-    padding: 8px 0;
+    position: relative;
+    padding: 8px 0 8px 50px;
 
     overflow-wrap: anywhere;
   }
   & .sl-reply {
-    padding-inline-start: 30px;
+    padding-inline-start: 68px;
     border-inline-start: 1px solid var(--sl-edge);
   }
   & header,
@@ -269,9 +258,7 @@
   color: var(--muted-foreground);
   transition: opacity 0.2s;
 }
-.sl-messages article[data-own="true"] .sl-reactions {
-  justify-content: flex-end;
-}
+
 .sl-messages .sl-compose:focus-within {
   border-color: var(--ring);
 }
@@ -333,4 +320,105 @@
 }
 .sl-suggestions button > .sl-avatar {
   color: var(--muted-foreground);
+}
+.sl-messages .sl-inline-avatar {
+  width: 1.25em;
+  height: 1.25em;
+  font-size: 1em;
+  margin-inline-end: 0.2em;
+  vertical-align: text-bottom;
+  pointer-events: none;
+  user-select: none;
+}
+.sl-inline-avatar:not(:has(img)) {
+  font-size: 0.72em;
+  width: 1.75em;
+  height: 1.75em;
+}
+.sl-bound-mention {
+  background: var(--accent);
+  border-radius: 0.25em;
+  color: var(--accent-foreground);
+}
+.sl-author,
+.sl-author > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.sl-author > button {
+  cursor: pointer;
+}
+.sl-author > button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.sl-vip {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.sl-author:focus-within .sl-vip {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  .sl-author:hover .sl-vip {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.sl-suggestions button > .sl-avatar,
+.sl-menu[data-people="true"] .sl-avatar {
+  flex-shrink: 0;
+}
+.sl-portrait {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 9px;
+  width: 38px;
+  height: 38px;
+  display: flex;
+}
+.sl-reply .sl-portrait {
+  inset-inline-start: 18px;
+}
+.sl-presence {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  background: var(--background);
+  border: 2px solid var(--background);
+  box-shadow: inset 0 0 0 1.5px var(--muted-foreground);
+}
+.sl-presence[data-state="active"] {
+  background: #239b68;
+  box-shadow: none;
+}
+.sl-profile {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.4;
+  max-width: 18rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.sl-profile img {
+  display: inline-block;
+  width: 1.2em;
+  height: 1.2em;
+  vertical-align: middle;
+}
+.sl-author > button {
+  position: static;
+}
+.sl-author > button:hover strong {
+  text-decoration: underline;
 }
