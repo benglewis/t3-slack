@@ -298,6 +298,7 @@ function useInbox() {
               ? previous.channels.map((c) => changes.get(c.id) ?? c)
               : previous.channels;
             if (
+              !next.users &&
               channels === previous.channels &&
               previous.socketMode === next.socketMode &&
               previous.loading === next.loading &&
@@ -307,6 +308,13 @@ function useInbox() {
               return previous;
             return {
               ...previous,
+              ...(next.users
+                ? {
+                    users: { ...previous.users, ...next.users },
+                    avatars: { ...previous.avatars, ...next.avatars },
+                    profiles: { ...previous.profiles, ...next.profiles },
+                  }
+                : {}),
               channels,
               progress: next.progress,
               socketMode: next.socketMode,

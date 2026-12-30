@@ -711,3 +711,87 @@ test("rejects oversized uploads and unexpected upload hosts", async () => {
     /invalid_upload_url/,
   );
 });
+
+test("external users resolve from embedded profiles and deduplicated lookups without resending history", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-guest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cache = vault(dir, "fixture");
+  const lookups = [];
+  const call = async (method, p) => {
+    switch (method) {
+      case "auth.test":
+        return { user_id: "U1", team_id: "T1" };
+      case "users.conversations":
+        return { channels: [{ id: "C1", name: "shared" }] };
+      case "users.list":
+        return {
+          members: [
+            { id: "U1", name: "Me" },
+            { id: "U2", profile: { real_name: "Workspace guest" } },
+          ],
+        };
+      case "emoji.list":
+        return { emoji: {} };
+      case "conversations.info":
+        return { channel: { last_read: "1", unread_count_display: 0 } };
+      case "conversations.history":
+        return {
+          messages: [
+            {
+              ts: "1",
+              user: "U3",
+              user_profile: { display_name: "Visiting author", image_48: "photo" },
+              text: "<@U2> <@U4> <@U4> <@U5>",
+              blocks: [
+                {
+                  type: "rich_text",
+                  elements: [
+                    {
+                      type: "rich_text_section",
+                      elements: [
+                        { type: "user", user_id: "U4" },
+                        { type: "user", user_id: "W6" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+      case "users.info":
+        lookups.push(p.user);
+        if (p.user === "U5") throw Error("user_not_found");
+        return {
+          user: {
+            id: p.user,
+            profile: {
+              real_name: "External " + p.user,
+              image_72: "guest-photo",
+              title: "Engineer",
+              email: "private",
+            },
+          },
+        };
+      default:
+        assert.fail(method);
+    }
+  };
+  const dispatch = companion(call, { cache });
+  const initial = await dispatch("snapshot");
+  await new Promise((resolve) => setImmediate(resolve));
+  const history = await dispatch("snapshot", { since: initial.revision });
+  await new Promise((resolve) => setImmediate(resolve));
+  const update = await dispatch("snapshot", { since: history.revision });
+  assert.equal(history.users.U3, "Visiting author");
+  assert.equal(initial.users.U2, "Workspace guest");
+  assert.deepEqual(update.channels, []);
+  assert.equal(update.users.U4, "External U4");
+  assert.equal(update.users.W6, "External W6");
+  assert.equal(update.avatars.U4, "guest-photo");
+  assert.equal(update.profiles.U4.title, "Engineer");
+  assert.equal(update.profiles.U4.email, undefined);
+  assert.equal((await dispatch("snapshot", { since: update.revision })).users, undefined);
+  assert.deepEqual(lookups.sort(), ["U4", "U5", "W6"]);
+  assert.equal(cache.read("directory").identity.users.U4, "External U4");
+});

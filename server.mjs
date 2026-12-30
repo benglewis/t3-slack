@@ -236,6 +236,42 @@ async function launchSlack(url) {
     timeout: 5000,
   });
 }
+function memberName(u) {
+  return [u.profile?.display_name, u.profile?.real_name, u.real_name, u.name]
+    .find((name) => name?.trim())
+    ?.trim();
+}
+function addMember(directory, u) {
+  const profile = u.profile ?? {};
+  directory.users[u.id] = memberName(u) || u.id;
+  const avatar = profile.image_48 || profile.image_72 || profile.image_32 || profile.image_24;
+  if (avatar) directory.avatars[u.id] = avatar;
+  directory.profiles[u.id] = {
+    title: profile.title,
+    zone: u.tz,
+    status: profile.status_text,
+    emoji: profile.status_emoji,
+    expires: profile.status_expiration,
+  };
+}
+function referencedUsers(message, visit) {
+  visit(message.user, message.user_profile);
+  function scan(part) {
+    if (part.type === "user") visit(part.user_id);
+    part.elements?.forEach(scan);
+  }
+  function content(item) {
+    for (const match of (item.text ?? "").matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]+)?>/g))
+      visit(match[1]);
+    item.blocks?.forEach(scan);
+  }
+  content(message);
+  for (const attachment of message.attachments ?? []) {
+    visit(attachment.author_id);
+    content(attachment);
+  }
+}
+
 export function companion(
   call,
   { cache, drafts, socket, now = Date.now, launch = launchSlack } = {},
@@ -460,6 +496,96 @@ export function companion(
     updated = dirty.size ? 0 : now();
   }
 
+  let scanned = new WeakMap();
+  const missing = new Map();
+  const guestChanges = new Map();
+  let resolving = false,
+    nextLookup = 0;
+  function updateGuest(user) {
+    if (!memberName(user)) return;
+    addMember(identity, user);
+    missing.delete(user.id);
+    guestChanges.set(user.id, ++revision);
+    for (const room of channels.values()) {
+      if (room.user !== user.id && !groupMembers.get(room.id)?.includes(user.id)) continue;
+      room.name = room.group ? groupName(groupMembers.get(room.id)) : identity.users[user.id];
+      room.revision = revision;
+    }
+  }
+  function resolveGuests() {
+    const previous = revision;
+    function visit(id, profile) {
+      if (
+        typeof id !== "string" ||
+        !/^([UW])[A-Z0-9]+$/.test(id) ||
+        (identity.users[id] && identity.users[id] !== id)
+      )
+        return;
+      if (profile && memberName({ profile })) updateGuest({ id, profile });
+      else if (!missing.has(id)) missing.set(id, 0);
+    }
+    for (const row of channels.values()) {
+      if (scanned.get(row) === (row.revision ?? 0)) continue;
+      visit(row.user);
+      for (const id of groupMembers.get(row.id) ?? []) visit(id);
+      for (const msg of row.messages) referencedUsers(msg, visit);
+      scanned.set(row, row.revision ?? 0);
+    }
+    if (previous !== revision) saveDirectory();
+    if (resolving || now() < nextLookup) return;
+    const batch = [];
+    for (const [id, retry] of missing) {
+      if (retry > now()) continue;
+      batch.push(id);
+      if (batch.length === 4) break;
+    }
+    if (!batch.length) return;
+    resolving = true;
+    nextLookup = now() + 12000;
+    const current = identity;
+    void Promise.all(
+      batch.map(async (id) => {
+        try {
+          const { user } = await call("users.info", { user: id });
+          if (identity !== current || !missing.has(id)) return;
+          if (user?.id === id && memberName(user)) {
+            updateGuest(user);
+            return;
+          }
+        } catch (error) {
+          if (error.message === "ratelimited") nextLookup = now() + 60000;
+        }
+        if (identity === current && missing.has(id)) missing.set(id, now() + 900000);
+      }),
+    )
+      .then(() => {
+        if (identity === current && batch.some((id) => guestChanges.has(id))) saveDirectory();
+      })
+      .finally(() => {
+        resolving = false;
+      });
+  }
+  function saveDirectory() {
+    try {
+      cache?.write("directory", { identity, at: profileAt });
+    } catch {
+      cacheError = true;
+    }
+  }
+  function guestDelta(since) {
+    const ids = Array.from(guestChanges)
+      .filter(([, version]) => version > since)
+      .map(([id]) => id);
+    if (!ids.length) return {};
+    return Object.fromEntries(
+      ["users", "avatars", "profiles"].map((key) => [
+        key,
+        Object.fromEntries(
+          ids.filter((id) => identity[key][id]).map((id) => [id, identity[key][id]]),
+        ),
+      ]),
+    );
+  }
   async function load() {
     const auth = identity
       ? { user_id: identity.viewer, team_id: identity.team }
@@ -483,40 +609,20 @@ export function companion(
         pages(call, "users.list", "members"),
         call("emoji.list"),
       ]);
-      const users = Object.fromEntries(
-        members.map((u) => [u.id, u.profile?.display_name || u.real_name || u.name || u.id]),
-      );
-      const avatars = Object.fromEntries(
-        members
-          .filter((u) => u.profile?.image_48 || u.profile?.image_72)
-          .map((u) => [u.id, u.profile.image_48 || u.profile.image_72]),
-      );
-      const profiles = Object.fromEntries(
-        members.map((u) => [
-          u.id,
-          {
-            title: u.profile?.title,
-            zone: u.tz,
-            status: u.profile?.status_text,
-            emoji: u.profile?.status_emoji,
-            expires: u.profile?.status_expiration,
-          },
-        ]),
-      );
       identity = {
         viewer: auth.user_id,
         team: auth.team_id,
-        users,
-        avatars,
-        profiles,
+        users: {},
+        avatars: {},
+        profiles: {},
         emoji: emoji.emoji,
       };
+      for (const member of members) addMember(identity, member);
+      scanned = new WeakMap();
+      missing.clear();
+      guestChanges.clear();
       profileAt = now();
-      try {
-        cache?.write("directory", { identity, at: profileAt });
-      } catch {
-        cacheError = true;
-      }
+      saveDirectory();
     }
     const users = identity.users;
     const current = new Set(rooms.map((room) => room.id));
@@ -696,13 +802,14 @@ export function companion(
           syncing = undefined;
         });
       }
+      resolveGuests();
       const since = params.since;
       const delta = Number.isSafeInteger(since) && since >= directoryRevision && since <= revision;
       return {
         ok: true,
         revision,
         delta,
-        ...(delta ? {} : identity),
+        ...(delta ? guestDelta(since) : identity),
         ...(!delta && drafts
           ? {
               drafts: Object.fromEntries(
