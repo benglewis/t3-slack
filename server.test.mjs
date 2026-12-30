@@ -799,3 +799,47 @@ test("external users resolve from embedded profiles and deduplicated lookups wit
   assert.deepEqual(lookups.sort(), ["U3", "U4", "U5", "W6"]);
   assert.equal(cache.read("directory").identity.users.U4, "External U4");
 });
+
+test("edits and confirmed deletes update only the viewer's cached message after Slack succeeds", async () => {
+  const writes = [];
+  const dispatch = companion(async (method, params) => {
+    switch (method) {
+      case "auth.test":
+        return { user_id: "U", team_id: "T" };
+      case "users.list":
+        return { members: [] };
+      case "emoji.list":
+        return { emoji: {} };
+      case "users.conversations":
+        return { channels: [{ id: "C", name: "test" }] };
+      case "conversations.info":
+        return { channel: { last_read: "1" } };
+      case "conversations.history":
+        return {
+          messages: [
+            { ts: "2", user: "U", text: "old" },
+            { ts: "3", user: "V", text: "other" },
+          ],
+        };
+      case "chat.update":
+      case "chat.delete":
+        writes.push([method, params]);
+        if (writes.length === 2) throw Error("cant_delete_message");
+        return { ok: true };
+      default:
+        assert.fail(method);
+    }
+  });
+  await dispatch("snapshot");
+  await new Promise((resolve) => setImmediate(resolve));
+  const target = { channel: "C", ts: "2" };
+  const texts = async () => (await dispatch("snapshot")).channels[0].messages.map((m) => m.text);
+  for (const method of ["chat.update", "chat.delete"])
+    await assert.rejects(dispatch(method, { ...target, ts: "3" }), /not_your_message/);
+  await dispatch("chat.update", { ...target, text: "new", blocks: [] });
+  await assert.rejects(dispatch("chat.delete", target), /cant_delete_message/);
+  assert.deepEqual(await texts(), ["new", "other"]);
+  await dispatch("chat.delete", { ...target, extra: true });
+  assert.deepEqual(await texts(), ["other"]);
+  assert.deepEqual(writes.at(-1), ["chat.delete", target]);
+});

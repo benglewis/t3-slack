@@ -14,6 +14,7 @@ const methods = new Set([
   "chat.getPermalink",
   "chat.postMessage",
   "chat.update",
+  "chat.delete",
   "chat.scheduleMessage",
   "reactions.add",
   "reactions.remove",
@@ -319,9 +320,7 @@ export function companion(
     const root = msg.thread_ts ?? channels.get(id).messages.find((m) => m.ts === ts)?.thread_ts;
     if (e.subtype === "message_deleted" && e.deleted_ts) {
       const row = channels.get(id);
-      row.messages = row.messages.filter(
-        (m) => m.ts !== e.deleted_ts && m.thread_ts !== e.deleted_ts,
-      );
+      row.messages = row.messages.filter((m) => m.ts !== e.deleted_ts);
       row.complete = false;
       row.revision = ++revision;
     }
@@ -952,6 +951,49 @@ export function companion(
       const { channel } = await call("conversations.info", { channel: params.channel });
       if (!channel.last_read) throw Error("missing_cursor");
       if (Number(channel.last_read) >= Number(params.ts)) return { ok: true };
+    }
+    if (method === "chat.delete" || method === "chat.update") {
+      if (
+        typeof params.channel !== "string" ||
+        typeof params.ts !== "string" ||
+        !params.channel ||
+        !params.ts
+      )
+        throw Error("invalid_request");
+      const row = channels.get(params.channel);
+      const message = row?.messages.find((m) => m.ts === params.ts);
+      if (!message || !identity?.viewer || message.user !== identity.viewer)
+        throw Error("not_your_message");
+      const target = { channel: row.id, ts: message.ts };
+      const deleting = method === "chat.delete";
+      const result = await call(
+        method,
+        deleting ? target : { ...target, text: params.text, blocks: params.blocks },
+      );
+      if (!result.ok) return result;
+      if (deleting) {
+        row.messages = row.messages.filter((m) => m.ts !== target.ts);
+        const parent = row.messages.find((m) => m.ts === message.thread_ts);
+        if (parent) {
+          parent.reply_count = Math.max(0, (parent.reply_count ?? 1) - 1);
+          if (parent.latest_reply === target.ts)
+            parent.latest_reply = row.messages
+              .filter((m) => m.thread_ts === parent.ts && m.ts !== parent.ts)
+              .map((m) => m.ts)
+              .sort()
+              .at(-1);
+        }
+      } else {
+        const current = row.messages.find((m) => m.ts === target.ts);
+        if (current)
+          Object.assign(current, {
+            text: result.message?.text ?? params.text,
+            blocks: result.message?.blocks ?? params.blocks,
+          });
+      }
+      row.revision = ++revision;
+      flush();
+      return result;
     }
     const result = await call(method, params);
     if (method === "conversations.mark") {

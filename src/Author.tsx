@@ -23,6 +23,7 @@ function localTime(zone?: string) {
 }
 export function Author({
   name,
+  open,
   mention,
   size,
   id,
@@ -34,6 +35,7 @@ export function Author({
   emoji,
 }: {
   name: string;
+  open?: () => void;
   mention?: boolean;
   size: number;
   id?: string;
@@ -114,7 +116,7 @@ export function Author({
     );
   return (
     <span className="sl-author" ref={ref}>
-      <ProfileTrigger label={label} name={name}>
+      <ProfileTrigger open={open} label={label} name={name}>
         <span className="sl-portrait">
           <Avatar size={size} name={name} url={url} />
           {state && <span aria-label={state} className="sl-presence" data-state={state} />}

@@ -74,8 +74,9 @@ const defaults: Preferences = {
 function roomId(channel: string) {
   return channel + ":" + channel;
 }
-function roomTitle(channel: Channel) {
-  return channel.direct ? channel.name : "#" + channel.name;
+function roomTitle(channel: Channel, thread = false) {
+  const name = channel.direct ? channel.name : "#" + channel.name;
+  return thread ? "Thread in " + name : name;
 }
 function emptyConversation(channel: Channel): ReturnType<typeof rows>[number] {
   return {
@@ -98,7 +99,7 @@ function rows(data: Snapshot, pending: Outgoing[]) {
       return Array.from(groups, ([key, messages]) => {
         messages.sort((a, b) => a.ts.localeCompare(b.ts));
         const last = messages[messages.length - 1];
-        const title = roomTitle(channel);
+
         const preview = displayNames(
           (key === channel.id ? last : messages[0]).text || "Attachment",
           data.users,
@@ -108,7 +109,7 @@ function rows(data: Snapshot, pending: Outgoing[]) {
           threadRoot: key === channel.id ? undefined : key,
           channel,
           messages,
-          title,
+          title: roomTitle(channel, key !== channel.id),
           preview,
           latest:
             Number(messages[0].latest_reply) > Number(last.ts)
@@ -558,8 +559,28 @@ export function SlackContent({ children }: { children: ReactNode }) {
       <Messages
         header={(author) => (
           <header data-chat-header className="sl-topbar">
-            {row.channel.user ? (
-              author(row.channel.user, row.title, 24)
+            {row.threadRoot ? (
+              <>
+                {row.channel.user ? (
+                  author(row.channel.user, row.channel.name, 24, () =>
+                    select(roomId(row.channel.id)),
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className="sl-header-title cursor-pointer hover:underline"
+                    onClick={() => select(roomId(row.channel.id))}
+                  >
+                    {roomTitle(row.channel)}
+                  </button>
+                )}
+                <span aria-hidden="true">›</span>
+                <span className="sl-header-title">
+                  Thread · <bdi>{row.preview}</bdi>
+                </span>
+              </>
+            ) : row.channel.user ? (
+              author(row.channel.user, row.channel.name, 24)
             ) : (
               <span className="sl-header-title">{row.title}</span>
             )}
@@ -709,7 +730,7 @@ function ReminderRow({
   return (
     <ConversationRow
       read={isRead(row)}
-      name={room?.name ?? "Slack"}
+      name={row?.threadRoot ? row.title : (room?.name ?? "Slack")}
       direct={!!room?.direct}
       preview={error || displayNames(message?.text || "Open Slack message", snapshot?.users ?? {})}
       status={awake ? "Woke" : new Date(value.until).toLocaleString()}
@@ -1017,7 +1038,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                 settle={regular || isSettled(row) ? () => settle(row) : undefined}
                 reopen={isSettled(row)}
                 read={isRead(row)}
-                name={row.channel.name}
+                name={row.threadRoot ? row.title : row.channel.name}
                 direct={row.channel.direct}
                 avatar={
                   row.channel.user ? (
@@ -1031,7 +1052,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                 muted={muted.has(row.channel.id)}
                 time={new Date(time).toISOString()}
                 preview={
-                  regular && (mention || !row.threadRoot)
+                  regular && !row.threadRoot
                     ? displayNames(
                         (
                           mention ??
@@ -1169,7 +1190,11 @@ export function useSlackPalette(query: string): PaletteResult[] {
       const room = matches.channels.get(hit.channel)!;
       return {
         id,
-        title: roomTitle(room),
+        title: roomTitle(
+          room,
+          id !== roomId(room.id) &&
+            (hit.root !== hit.ts || inbox.all.some((r) => r.id === id && r.threadRoot)),
+        ),
         description: displayNames(hit.text, snapshot.users),
         run: () => openHit(room, id, hit, api, refresh, select),
       };
@@ -1260,7 +1285,10 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
           return (
             <ConversationRow
               read={isRead(all.find((row) => row.id === id))}
-              name={room.name}
+              name={
+                all.find((r) => r.id === id && r.threadRoot)?.title ??
+                (hit.root !== hit.ts ? roomTitle(room, true) : room.name)
+              }
               direct={room.direct}
               preview={displayNames(hit.text, snapshot.users)}
               key={id}

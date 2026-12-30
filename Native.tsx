@@ -22,6 +22,7 @@ import {
   TextQuote,
   Paperclip,
   Pencil,
+  Trash2,
   Plug,
   PlugZap,
   Smile,
@@ -67,6 +68,7 @@ const icons = {
   "Earlier unread message": MailOpen,
   "Reply in thread": MessageSquareReply,
   Edit: Pencil,
+  Delete: Trash2,
   Connect: Plug,
   "Disconnect Slack": PlugZap,
   Emoji: Smile,
@@ -112,11 +114,12 @@ export function useNavigation(account) {
   }
   return { selected: current?.id ?? "", match: current, select };
 }
-export function History({ messages, unread, renderRow, match }) {
+export function History({ listRef, messages, unread, renderRow, match }) {
   const [initial] = useState(() => messages.findIndex((m) => unread(m.ts)));
   const index = match ? messages.findIndex((m) => m.ts === match) : initial;
   return (
     <LegendList
+      ref={listRef}
       data={messages}
       keyExtractor={(m) => m.ts}
       renderItem={({ item }) => renderRow(item)}
@@ -324,12 +327,18 @@ export function RateNotice({ label }) {
   );
 }
 
-export function ProfileTrigger({ name, label, children }) {
+export function ProfileTrigger({ name, label, children, open }) {
   return (
     <SharedTooltipTrigger
       label={label}
       align="start"
-      render={<button type="button" aria-label={name} onClick={(e) => e.currentTarget.focus()} />}
+      render={
+        <button
+          type="button"
+          aria-label={name}
+          onClick={open ?? ((e) => e.currentTarget.focus())}
+        />
+      }
     >
       {children}
     </SharedTooltipTrigger>

@@ -17,6 +17,9 @@ export const Editor: ComponentType<{
   send: () => void;
 }>;
 export const History: ComponentType<{
+  listRef: RefObject<{
+    scrollToIndex(options: { index: number; animated: boolean; viewPosition: number }): void;
+  } | null>;
   match?: string;
   messages: SlackMessage[];
   unread: (ts: string) => boolean;
@@ -63,5 +66,10 @@ export const ConversationRow: ComponentType<{
 }>;
 export const SlackTimestamp: ComponentType<{ createdAt: string }>;
 export const RateNotice: ComponentType<{ label: string }>;
-export const ProfileTrigger: ComponentType<{ name: string; label: ReactNode; children: ReactNode }>;
+export const ProfileTrigger: ComponentType<{
+  open?: () => void;
+  name: string;
+  label: ReactNode;
+  children: ReactNode;
+}>;
 export function useSlackSettle(enabled: boolean, settle: () => void): void;

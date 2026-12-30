@@ -25,6 +25,7 @@ import {
   markdown,
   linkLabel,
   messageLines,
+  messageButtons,
   type Part,
 } from "./format";
 import "./messages.css";
@@ -42,6 +43,8 @@ export interface SlackMessage {
   blocks?: Part[];
   reactions?: { name: string; count: number; users?: string[] }[];
   attachments?: {
+    blocks?: Part[];
+    actions?: unknown[];
     author_name?: string;
     author_id?: string;
     title?: string;
@@ -55,7 +58,9 @@ export interface SlackMessage {
 }
 import { recentEmoji } from "./inbox";
 interface Props {
-  header: (author: (id: string, name: string, size: number) => ReactNode) => ReactNode;
+  header: (
+    author: (id: string, name: string, size: number, open?: () => void) => ReactNode,
+  ) => ReactNode;
   timestampLinks: boolean;
   externalThreads: boolean;
   openThread: (ref: NonNullable<ReturnType<typeof slackTarget>>) => Promise<void>;
@@ -347,30 +352,48 @@ export default function Messages(p: Props) {
       </a>
     );
   }
+  async function openSlack(room: string, ts: string) {
+    try {
+      await call("openMessage", { channel: room, ts });
+    } catch {
+      try {
+        const { permalink } = await call("chat.getPermalink", { channel: room, message_ts: ts });
+        if (!permalink || !/^https:\/\/([a-z0-9-]+\.)*slack\.com\//i.test(permalink)) throw Error();
+        window.open(permalink, "_blank", "noopener,noreferrer");
+      } catch {
+        setError("Couldn’t open this message in Slack.");
+      }
+    }
+  }
+  function buttons(source: { blocks?: Part[]; actions?: unknown[] }, ts: string) {
+    const items = messageButtons(source);
+    if (!items.length) return null;
+    return (
+      <div className="sl-block-actions">
+        {items.map(({ label, url, style }, i) =>
+          url ? (
+            <a key={i} data-style={style} href={url} target="_blank" rel="noopener noreferrer">
+              {label}
+            </a>
+          ) : (
+            <button type="button" key={i} onClick={() => void openSlack(channel, ts)}>
+              {label} · Open in Slack
+            </button>
+          ),
+        )}
+      </div>
+    );
+  }
   function timestamp(room: string, ts: string) {
     const stamp = <SlackTimestamp createdAt={new Date(Number(ts) * 1000).toISOString()} />;
     if (!p.timestampLinks) return stamp;
-    async function open() {
-      try {
-        await call("openMessage", { channel: room, ts });
-      } catch {
-        try {
-          const { permalink } = await call("chat.getPermalink", { channel: room, message_ts: ts });
-          if (!permalink || !/^https:\/\/([a-z0-9-]+\.)*slack\.com\//i.test(permalink))
-            throw Error();
-          window.open(permalink, "_blank", "noopener,noreferrer");
-        } catch {
-          setError("Couldn’t open this message in Slack.");
-        }
-      }
-    }
     return (
       <button
         type="button"
         className="cursor-pointer hover:underline"
         aria-label="Open message in Slack"
         title="Open message in Slack"
-        onClick={() => void open()}
+        onClick={() => void openSlack(room, ts)}
       >
         {stamp}
       </button>
@@ -464,7 +487,13 @@ export default function Messages(p: Props) {
         });
     }
     if (b.user_id)
-      value = renderAuthor(b.user_id, p.users[b.user_id] ?? b.text ?? "Unknown user", 38, true);
+      value = renderAuthor(
+        b.user_id,
+        p.users[b.user_id] ?? b.text ?? "Unknown user",
+        38,
+        undefined,
+        true,
+      );
     if (b.channel_id)
       value = (
         <mark dir="auto">
@@ -724,9 +753,16 @@ export default function Messages(p: Props) {
     );
   }
 
-  function renderAuthor(id: string | undefined, name: string, size = 38, mention = false) {
+  function renderAuthor(
+    id: string | undefined,
+    name: string,
+    size = 38,
+    open?: () => void,
+    mention = false,
+  ) {
     return (
       <Author
+        open={open}
         mention={mention}
         size={size}
         key={id ?? name}
@@ -741,12 +777,143 @@ export default function Messages(p: Props) {
       />
     );
   }
+  const timeline = useRef<HTMLDivElement>(null);
+  const list = useRef<{
+    scrollToIndex(options: { index: number; animated: boolean; viewPosition: number }): void;
+  } | null>(null);
+  const mouseMoved = useRef(true);
+  const pendingFocus = useRef("");
+  const [deleting, confirmDelete] = useState<SlackMessage>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (deleting) dialog.current?.showModal();
+  }, [deleting]);
+  function startEdit(m: SlackMessage) {
+    if (draft || uploads.length || busy || edit) return;
+    const rich = m.blocks?.filter((b) => b.type === "rich_text");
+    setEdit(m.ts);
+    beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
+    setTime("");
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  useEffect(() => {
+    function keydown(e: KeyboardEvent) {
+      const root = timeline.current;
+      const target = e.target;
+      if (
+        !root ||
+        !(target instanceof HTMLElement) ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        busy ||
+        deleting ||
+        picker ||
+        options.length ||
+        document.querySelector(
+          'dialog[open],[role="dialog"]:not([hidden]),[role="menu"]:not([hidden])',
+        )
+      )
+        return;
+      const composer = target.isContentEditable && root.contains(target);
+      if (composer && (draft || edit || e.key !== "ArrowUp")) return;
+      if (
+        !composer &&
+        target !== document.body &&
+        !target.matches('.sl-open[aria-current="true"]') &&
+        !(root.contains(target) && target.matches("article[data-ts]"))
+      )
+        return;
+      const focused = target.dataset.ts;
+      const hovered = root.querySelector<HTMLElement>("article[data-ts]:hover")?.dataset.ts;
+      const arrow = e.key === "ArrowUp" || e.key === "ArrowDown";
+      const ts = composer
+        ? undefined
+        : mouseMoved.current
+          ? (hovered ?? focused)
+          : (focused ?? hovered);
+      const index = p.messages.findIndex((m) => m.ts === ts);
+      if (arrow) {
+        if (!p.messages.length || (index < 0 && e.key === "ArrowDown")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        mouseMoved.current = false;
+        const next =
+          index < 0 ? p.messages.length - 1 : Math.max(0, index + (e.key === "ArrowUp" ? -1 : 1));
+        if (next === p.messages.length) {
+          input.current?.focus();
+          return;
+        }
+        const id = p.messages[next].ts;
+        const article = root.querySelector<HTMLElement>(
+          'article[data-ts="' + CSS.escape(id) + '"]',
+        );
+        if (article) {
+          article.focus({ preventScroll: true });
+          article.scrollIntoView({ block: "nearest" });
+        } else {
+          pendingFocus.current = id;
+          list.current?.scrollToIndex({ index: next, animated: false, viewPosition: 0.5 });
+        }
+        return;
+      }
+      const m = p.messages[index];
+      if (
+        !m ||
+        m.user !== p.viewer ||
+        edit ||
+        e.repeat ||
+        !["e", "E", "Delete", "Backspace"].includes(e.key)
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key.toLowerCase() === "e") startEdit(m);
+      else confirmDelete(m);
+    }
+    window.addEventListener("keydown", keydown, true);
+    return () => window.removeEventListener("keydown", keydown, true);
+  });
   const firstUnread = p.messages.find((m) => p.unread(m.ts))?.ts;
   return (
     <>
       {p.header(renderAuthor)}
-      <div className="sl-messages">
+      <div className="sl-messages" ref={timeline}>
+        <dialog
+          ref={dialog}
+          className="sl-delete"
+          aria-labelledby="sl-delete-title"
+          onClose={() => confirmDelete(undefined)}
+        >
+          <strong id="sl-delete-title">Delete this Slack message?</strong>
+          <p dir="auto">
+            {displayNames(deleting?.text || deleting?.files?.[0]?.name || "Attachment", p.users)}
+          </p>
+          <div>
+            <button type="button" onClick={() => dialog.current?.close()}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || !deleting}
+              onClick={() => {
+                if (!deleting) return;
+                const ts = deleting.ts;
+                dialog.current?.close();
+                void run(async () => {
+                  await call("chat.delete", { channel, ts });
+                });
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        </dialog>
         <History
+          listRef={list}
           match={p.match}
           messages={
             p.pending.length
@@ -766,6 +933,17 @@ export default function Messages(p: Props) {
             return (
               <article
                 key={m.ts}
+                onMouseMove={() => {
+                  mouseMoved.current = true;
+                }}
+                tabIndex={-1}
+                data-ts={local ? undefined : m.ts}
+                ref={(el) => {
+                  if (el && pendingFocus.current === m.ts) {
+                    pendingFocus.current = "";
+                    el.focus({ preventScroll: true });
+                  }
+                }}
                 data-match={m.ts === p.match}
                 data-own={m.user === p.viewer}
                 data-unread={!local && p.unread(m.ts)}
@@ -780,6 +958,7 @@ export default function Messages(p: Props) {
                 <div className="sl-body">
                   {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
                 </div>
+                {buttons(m, m.ts)}
                 {local?.uploads?.map((file, i) => (
                   <Attachment key={i} file={file} />
                 ))}
@@ -805,6 +984,7 @@ export default function Messages(p: Props) {
                         </>
                       )}
                       {url ? messageLink(url, a.title) : a.title}
+                      {buttons(a, m.ts)}
                       <div>{fallback(a.text ?? a.fallback ?? "")}</div>
                     </blockquote>
                   );
@@ -855,16 +1035,18 @@ export default function Messages(p: Props) {
                     />
                     {popup("Forward", "f" + m.ts, m)}
                     {m.user === p.viewer && (
-                      <Action
-                        label="Edit"
-                        disabled={!!draft || !!uploads.length || busy}
-                        onClick={() => {
-                          setEdit(m.ts);
-                          beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
-                          setTime("");
-                          input.current?.focus();
-                        }}
-                      />
+                      <>
+                        <Action
+                          label="Edit"
+                          disabled={!!edit || !!draft || !!uploads.length || busy}
+                          onClick={() => startEdit(m)}
+                        />
+                        <Action
+                          label="Delete"
+                          disabled={!!edit || busy}
+                          onClick={() => confirmDelete(m)}
+                        />
+                      </>
                     )}
                     {p.reminder(m)}
                     <Action

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { messageLines, richText, linkLabel, markdown } from "./src/format.ts";
+import { messageButtons, messageLines, richText, linkLabel, markdown } from "./src/format.ts";
 
 test("Markdown preserves nested styles, Slack mentions and emoji without parsing code", () => {
   const [block] = richText("**_Hey_** <@U123> :custom: `<@U123>`");
@@ -89,4 +89,24 @@ test("mixed paragraphs preserve blank lines, inline styles and mentions", () => 
     [],
     [{ ...text, text: "English עברית" }],
   ]);
+});
+
+test("Slack buttons only navigate directly for web links without confirmations", () => {
+  const button = {
+    type: "button",
+    text: { text: "Open finding" },
+    url: "https://example.org/item",
+  };
+  const items = messageButtons({
+    blocks: [
+      { type: "actions", elements: [button, { ...button, url: "javascript:bad" }] },
+      { type: "section", accessory: { ...button, confirm: {} } },
+    ],
+    actions: [{ type: "button", text: "Approve" }],
+  });
+  assert.deepEqual(
+    items.map((x) => x.url),
+    [undefined, button.url, undefined, undefined],
+  );
+  assert.equal(items[1].label, "Open finding");
 });

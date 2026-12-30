@@ -270,3 +270,34 @@ export function formatParagraphs(
     offset,
   };
 }
+
+export function messageButtons(source: { blocks?: Part[]; actions?: unknown[] }) {
+  const items: unknown[] = [...(source.actions ?? [])];
+  for (const block of source.blocks ?? []) {
+    if (block.type === "actions") items.push(...(block.elements ?? []));
+    if (block.type === "section" && "accessory" in block) items.push(block.accessory);
+  }
+  return items.flatMap((item) => {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      !("type" in item) ||
+      item.type !== "button" ||
+      !("text" in item)
+    )
+      return [];
+    const text = item.text;
+    const label = typeof text === "object" && text && "text" in text ? text.text : text;
+    if (typeof label !== "string" || !label.trim()) return [];
+    const url =
+      "url" in item &&
+      typeof item.url === "string" &&
+      /^https?:\/\//i.test(item.url) &&
+      URL.canParse(item.url) &&
+      !("confirm" in item && item.confirm)
+        ? item.url
+        : undefined;
+    const style = "style" in item && typeof item.style === "string" ? item.style : undefined;
+    return [{ label, url, style }];
+  });
+}
