@@ -6,7 +6,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as os from "node:os";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { start } from "./server.mjs";
+import { browserStore, launchProfile, activityURL } from "./browser-sync.mjs";
+import { createInterface } from "node:readline/promises";
+import { randomUUID } from "node:crypto";
+import { start, slackClient } from "./server.mjs";
 
 const label = "com.benglewis.t3-slack";
 const unit = "t3-slack.service";
@@ -165,7 +168,13 @@ async function main(action) {
     }
     if (action === "install") secret(cfg, "store");
     else if (!fs.existsSync(file)) throw Error("Run install first.");
-    for (const name of ["service.mjs", "server.mjs", "sessions.mjs", "sync.mjs"]) {
+    for (const name of [
+      "service.mjs",
+      "server.mjs",
+      "sessions.mjs",
+      "sync.mjs",
+      "browser-sync.mjs",
+    ]) {
       fs.copyFileSync(path.join(import.meta.dirname, name), path.join(dir, name));
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -179,6 +188,69 @@ async function main(action) {
     return;
   }
   switch (action) {
+    case "browser-status":
+    case "browser-off":
+    case "browser-login": {
+      if (!fs.existsSync(file)) throw Error("Install the companion first.");
+      const token = secret(cfg, "read");
+      const store = browserStore(dir, token);
+      if (action === "browser-status") {
+        console.log({
+          enabled: !!store.read("config"),
+          pending: store.read("queue")?.length ?? 0,
+          lastPass: store.read("status"),
+        });
+        break;
+      }
+      if (action === "browser-off") {
+        for (const k of ["config", "queue", "status"]) store.remove(k);
+        console.log("Browser sync disabled. The dedicated profile remains signed in.");
+        break;
+      }
+      if (!process.stdin.isTTY) throw Error("Run browser-login in an interactive terminal.");
+      const auth = await slackClient(token)("auth.test");
+      const host = new URL(auth.url).hostname;
+      if (!/^[a-z0-9-]+\.slack\.com$/i.test(host)) throw Error("Unsupported Slack workspace URL.");
+      const url = activityURL(auth.team_id);
+      store.remove("config");
+      command(
+        "npm",
+        "install",
+        "--prefix",
+        dir,
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-save",
+        "playwright-core@1.64.1",
+      );
+      const context = await launchProfile(dir, false);
+      try {
+        const page = context.pages()[0] ?? (await context.newPage());
+        await page.goto(url, { waitUntil: "domcontentloaded" });
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          const answer = await rl.question(
+            "Sign in as " +
+              auth.user +
+              " at " +
+              host +
+              ", select Activity in that workspace, then type enable to start periodic sync: ",
+          );
+          if (answer.trim() !== "enable") break;
+          if (!context.pages().some((p) => p.url().split(/[?#]/)[0] === url))
+            throw Error("Could not verify the workspace Activity page. Sync remains off.");
+        } finally {
+          rl.close();
+        }
+      } finally {
+        await context.close();
+      }
+      store.remove("status");
+      store.write("config", { id: randomUUID(), team: auth.team_id, viewer: auth.user_id, host });
+      console.log("Browser sync enabled for newly settled discussions.");
+      break;
+    }
     case "run":
       start(secret(cfg, "read"), (code) => {
         fs.rmSync(socket, { force: true });
@@ -239,10 +311,11 @@ async function main(action) {
         fs.unlinkSync(file);
         if (!mac) ctl("daemon-reload");
       }
-      for (const name of ["cache", "socket"])
+      for (const name of ["cache", "socket", "browser-state"])
         fs.rmSync(path.join(dir, name), { recursive: true, force: true });
       if (process.argv[3] === "--forget") {
         secret(cfg, "forget");
+        fs.rmSync(path.join(dir, "slack-chrome"), { recursive: true, force: true });
         fs.rmSync(path.join(dir, "drafts"), { recursive: true, force: true });
       }
       for (const name of [
@@ -251,6 +324,7 @@ async function main(action) {
         "server.mjs",
         "sessions.mjs",
         "sync.mjs",
+        "browser-sync.mjs",
         "devices.json",
         "pair.sock",
       ]) {
@@ -259,7 +333,7 @@ async function main(action) {
       break;
     default:
       throw Error(
-        "Usage: node service.mjs install|update|pair|status|stop|restart|token|socket|socket-off|uninstall [--forget]",
+        "Usage: node service.mjs install|update|browser-login|browser-status|browser-off|pair|status|stop|restart|token|socket|socket-off|uninstall [--forget]",
       );
   }
 }

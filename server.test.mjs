@@ -843,3 +843,46 @@ test("edits and confirmed deletes update only the viewer's cached message after 
   assert.deepEqual(await texts(), ["other"]);
   assert.deepEqual(writes.at(-1), ["chat.delete", target]);
 });
+
+import { browserWorker, exactMatch } from "./browser-sync.mjs";
+test("browser sync rejects ambiguous, newer, cross-workspace and unrelated notification links", () => {
+  const cfg = { host: "example.slack.com" };
+  const target = { channel: "C1", root: "1700000000.000001", ts: "1700000001.000002" };
+  const url = "https://example.slack.com/archives/C1/p1700000001000002?thread_ts=" + target.root;
+  assert.equal(exactMatch([[url]], cfg, target), 0);
+  for (const rows of [
+    [[url], [url]],
+    [[url, url + "1"]],
+    [[url.replace("example", "other")]],
+    [[url.replace("C1", "C2")]],
+    [[url.replace("000002", "000003")]],
+    [[url.split("?")[0]]],
+    [[url], [url.replace("000002", "000003")]],
+  ])
+    assert.equal(exactMatch(rows, cfg, target), -1);
+});
+test("browser queue is opt-in, cancels reopened threads and pauses on login failure", async () => {
+  const data = new Map();
+  const store = { read: (k) => data.get(k), write: (k, v) => data.set(k, v) };
+  let launches = 0;
+  const worker = browserWorker("", store, async () => {
+    launches++;
+    throw Error("login required");
+  });
+  const identity = { team: "T1", viewer: "U1" };
+  const item = { channel: "C1", root: "1700000000.000001", ts: "1700000001.000002" };
+  assert.equal(worker.enqueue(identity, item), false);
+  data.set("config", { ...identity, id: "fixture" });
+  assert.equal(worker.enqueue({ ...identity, viewer: "U2" }, item), false);
+  worker.enqueue(identity, item);
+  worker.enqueue(identity, item, true);
+  await worker.run();
+  assert.equal(launches, 0);
+  worker.enqueue(identity, item);
+  worker.enqueue(identity, item);
+  await worker.run();
+  await worker.run();
+  assert.equal(launches, 1);
+  assert.equal(data.get("queue").length, 1);
+  assert.equal(data.get("status").paused, true);
+});

@@ -401,6 +401,18 @@ function useInbox() {
     return !activeRows.has(row.id);
   }
   function changeSettlement(row: Row, settled: boolean) {
+    if (row.threadRoot) {
+      const reply = row.messages.findLast(
+        (m) => m.ts !== row.threadRoot && m.thread_ts === row.threadRoot,
+      );
+      if (reply || !settled)
+        void api("threadRead", {
+          channel: row.channel.id,
+          root: row.threadRoot,
+          ts: reply?.ts,
+          cancel: !settled,
+        }).catch(() => setError("Couldn’t update the Slack browser sync queue."));
+    }
     const next = new Set(activeRows);
     if (settled) next.delete(row.id);
     else next.add(row.id);
@@ -671,7 +683,8 @@ export function SlackContent({ children }: { children: ReactNode }) {
         )}
         mark={(ts, value) => {
           const owner = timeline?.replies.has(ts) ? findMessageRow(all, row.channel.id, ts) : row;
-          if (owner && value === "unread" && state.isSettled(owner)) state.reopen(owner);
+          if (owner && value === "unread" && (owner.threadRoot || state.isSettled(owner)))
+            state.reopen(owner);
           reads.mark(row.channel.id, ts, value);
         }}
       />

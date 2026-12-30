@@ -92,3 +92,18 @@ Use the paperclip, paste a screenshot, or drop files into the composer. Review t
 Uploads require the Slack **user** scope `files:write`. Add it under **OAuth & Permissions** and reinstall the Slack app to the workspace. If the user token changes, follow the token instructions above.
 
 Slack message links and forwarded message links open in T3 by default. Turn on **Settings → General → Open Slack thread links in Slack** to send them to Slack instead. This preference is independent of timestamp links. If a message is unavailable in T3, use **Open in Slack** to follow its original link.
+
+## Optional Slack Activity sync with Playwright
+
+Install or update the companion and frontend together. Run these commands from the checkout in an interactive terminal on the desktop that runs the companion.
+
+1. Run `node service.mjs browser-login`. This installs pinned Playwright Core in the service directory and opens installed Chrome (Canary if stable Chrome is absent on macOS) with a separate profile under `~/.local/share/t3-slack/slack-chrome`.
+2. Sign in to the workspace as the account shown in the terminal. Select **Activity**, verify the account and type `enable` in the terminal. Chrome closes. Repeat this step if login expires.
+3. Run `node service.mjs browser-status` for pending work and the last pass. A click reports an attempted notification read. Slack may keep the thread unread. Check Slack after the first pass.
+4. Use `node service.mjs browser-off` to disable sync and clear pending work. The profile stays signed in. The uninstall command with `--forget` also deletes this profile, drafts and stored credentials.
+
+Only explicitly settling a discussion with a complete set of loaded replies queues its latest reply. Reopening or manually marking it unread cancels pending work. Every five minutes with work pending, one headless Chrome instance checks up to ten queued targets in the visible Activity feed, then closes. The encrypted queue holds up to 100 targets, each attempted at most three times within 24 hours. A sign-in redirect or browser failure pauses sync.
+
+The worker needs one visible matching reply timestamp link and one English **Mark as read** button in its notification. Hidden items, ambiguous matches, newer replies and unsupported layouts can be skipped. Regular conversation read sync continues independently. This is experimental. Slack may change its UI, and opening Slack can affect read state depending on your preferences. Confirm your organization allows UI automation before enabling it.
+
+The profile is separate from T3's browser and uses Playwright's private connection. It is accessible to processes with the same OS account permissions. Treat the profile as sensitive.

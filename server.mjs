@@ -1,3 +1,4 @@
+import { browserStore, browserWorker } from "./browser-sync.mjs";
 import { cacheWindow, vault, listen, pollDelay } from "./sync.mjs";
 import { sessions } from "./sessions.mjs";
 import { execFile } from "node:child_process";
@@ -275,7 +276,7 @@ function referencedUsers(message, visit) {
 
 export function companion(
   call,
-  { cache, drafts, socket, now = Date.now, launch = launchSlack } = {},
+  { cache, drafts, socket, browser, now = Date.now, launch = launchSlack } = {},
 ) {
   const checked = new Map(),
     full = new Map(),
@@ -719,7 +720,33 @@ export function companion(
     allocated -= item.bytes.length;
     uploads.delete(id);
   }
+  function currentReply({ channel, root, ts }) {
+    const row = channels.get(channel);
+    if (!row || typeof ts !== "string" || !/^\d{10}\.\d{6}$/.test(ts)) return false;
+    const parent = row.messages.find((m) => m.ts === root);
+    const replies = row.messages.filter((m) => m.thread_ts === root && m.ts !== root);
+    return (
+      !!parent &&
+      replies.length === (parent.reply_count ?? replies.length) &&
+      (!parent.latest_reply || parent.latest_reply === ts) &&
+      replies.every((m) => m.ts <= ts) &&
+      replies.some((m) => m.ts === ts)
+    );
+  }
+  browser?.start(currentReply);
   return async (method, params = {}) => {
+    if (method === "threadRead") {
+      const { channel, root, ts, cancel } = params;
+      const row = channels.get(channel);
+      if (!identity || !row || !/^\d{10}\.\d{6}$/.test(root) || !/^[CDG][A-Z0-9]+$/.test(channel))
+        throw Error("invalid_thread");
+      if (cancel !== undefined && typeof cancel !== "boolean") throw Error("invalid_thread");
+      if (!cancel && !currentReply(params)) return { ok: true, queued: false };
+      return {
+        ok: true,
+        queued: browser?.enqueue(identity, { channel, root, ts }, cancel === true) ?? false,
+      };
+    }
     if (method === "uploadChunk") {
       const { name, size, offset, data } = params;
       const id = params.id ?? randomBytes(24).toString("hex");
@@ -1082,10 +1109,12 @@ export function start(token, paired) {
   const dir = join(homedir(), ".local/share/t3-slack");
   const appToken = process.env.SLACK_APP_TOKEN || vault(join(dir, "socket"), token).read("app");
   const cache = vault(join(dir, "cache"), token);
+  const browser = browserWorker(dir, browserStore(dir, token));
   const code = randomBytes(24).toString("base64url");
   createServer(
     handler(
       companion(slackClient(token), {
+        browser,
         cache,
         drafts: vault(join(dir, "drafts"), token),
         socket: appToken ? (notify, status) => listen(appToken, notify, status) : undefined,
