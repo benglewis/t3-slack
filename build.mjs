@@ -1,4 +1,4 @@
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -54,15 +54,22 @@ code = code.replace(
   "import {SlackList,SlackSearch}",
   "import {SlackList,SlackSearch,useSlackSnoozedCount}",
 );
-if (!code.includes("const slackSleeping")) {
-  insert(
-    "const [snoozedShelfExpanded,",
-    "const slackSleeping = useSlackSnoozedCount();\n  const [snoozedShelfExpanded,",
-  );
+const countDeclaration = "const slackSleeping = useSlackSnoozedCount();";
+code = code.replace(countDeclaration + "\n  ", "");
+const sidebarAnchor = "const timestampFormat = useClientSettings((s) => s.timestampFormat);";
+insert(sidebarAnchor, countDeclaration + "\n  " + sidebarAnchor);
+if (!code.includes("snoozedThreads.length + slackSleeping")) {
   code = code
     .replaceAll("snoozedThreads.length", "(snoozedThreads.length + slackSleeping)")
     .replace("<SlackList items=", "<SlackList sleepingExpanded={snoozedShelfExpanded} items=");
 }
+// esbuild only substitutes free identifiers. Catch scope mistakes in the patched host component.
+const checked = await transform(code, {
+  loader: "tsx",
+  define: { slackSleeping: "__UNBOUND_SLACK_COUNT__" },
+});
+if (checked.code.includes("__UNBOUND_SLACK_COUNT__"))
+  throw Error("Unbound Slack snooze count in Sidebar");
 const sidebar = code;
 const layout = resolve(dir, "AppSidebarLayout.tsx");
 code = readFileSync(layout, "utf8");
