@@ -1,0 +1,36 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { inPane, filters } from "./src/inbox.ts";
+
+const parent = { author: "a", mentions: [], unread: false };
+const reply = { author: "b", mentions: ["me"], unread: true };
+const regular = { visible: true, filter: "all" };
+const settled = { visible: true, filter: "dm" };
+function matches(messages, direct, pane, settings) {
+  return inPane({ messages, direct }, pane, settings, "me", new Set(["b"]));
+}
+
+test("one unread reply keeps the entire post in the regular pane", () => {
+  const settings = { regular, settled: regular };
+  assert.equal(matches([parent, reply], false, "regular", settings), true);
+  assert.equal(matches([parent, reply], false, "settled", settings), false);
+  assert.equal(matches([parent, { ...reply, unread: false }], false, "settled", settings), true);
+});
+
+test("pane visibility and filters are independent", () => {
+  const settings = { regular: { ...regular, visible: false }, settled };
+  assert.equal(matches([reply], true, "regular", settings), false);
+  assert.equal(matches([parent], true, "settled", settings), true);
+  assert.equal(matches([parent], false, "settled", settings), false);
+});
+
+test("mentions and VIPs include replies and distinguish DMs from posts", () => {
+  function selected(messages, direct) {
+    return Object.keys(filters).filter((filter) =>
+      matches(messages, direct, "regular", { regular: { ...regular, filter }, settled }),
+    );
+  }
+  assert.deepEqual(selected([parent, reply], false), ["all", "attention", "vip", "channel"]);
+  assert.deepEqual(selected([{ ...parent, unread: true }], true), ["all", "attention", "dm"]);
+  assert.deepEqual(selected([{ ...parent, unread: true }], false), ["all", "channel"]);
+});

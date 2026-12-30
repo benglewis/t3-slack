@@ -1,0 +1,32 @@
+# Side Inbox
+
+An unofficial desktop frontend for T3 Code v0.1.18. Independent of T3 Tools and Slack. This repository contains an overlay for the [upstream custom frontend](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/custom-frontends.md) and a local Slack companion.
+
+## Build and connect
+
+Use Node 24, npm and Git. Check the installed desktop version before building. The installer verifies the upstream commit and adds the sidebar components to the local checkout.
+
+```sh
+git clone https://github.com/benglewis/t3-slack.git
+cd t3-slack
+npm ci
+git clone --depth 1 --branch v0.1.18 https://github.com/pingdotgg/t3code.git .t3code
+(cd .t3code && npx -y pnpm@12.26.0 install --frozen-lockfile)
+npm run build
+(cd .t3code/apps/web && ../../node_modules/.bin/vp build)
+echo "$PWD/.t3code/apps/web/dist"
+```
+
+Save drafts. In T3 Code choose **View → Use Custom Frontend…**, select the printed folder and choose **Trust and Use** after reviewing the code. The frontend runs with the desktop app’s permissions. To revert, choose **Use bundled frontend**. [Connect your Slack workspace](setup.md) and paste the companion pairing code in the sidebar. Pair again after a reload.
+
+## Using the inbox
+
+Each DM or group DM has one row. Each channel post has a row with its replies inside. Unread conversations appear above agent threads. Expand **Settled** for read conversations. In each section the Slack button toggles visibility and the adjacent menu independently selects all Slack, DMs and mentions, VIPs, DMs, or channels. Star a sender in a message to make them a VIP. Filters consider the whole conversation, including replies.
+
+Open a row to read or reply. Use Markdown, the mention and emoji pickers, or Cmd/Ctrl+Enter to send. Forwarding shares the original permalink and respects the recipient's existing access. GitHub and Linear links use available previews or readable labels. Unsupported formatting falls back to text. Standard emoji come from emoji-datasource 16 and workspace emoji come from Slack.
+
+The focused window must show each unread message in a chain before it settles. The companion advances Slack's conversation cursor only across contiguous read history. Individual reply progress, manual unread overrides, VIPs and filters stay in local storage per account. Manual unread persists until the message leaves view and returns. See the setup guide for sync and caching limitations.
+
+## Verification
+
+Run `npm run check` and `npm test`. Tests use synthetic data. Verify against a test workspace before relying on message delivery or cursor synchronization.

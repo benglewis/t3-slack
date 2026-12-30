@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { companion, handler, history, slackClient } from "./server.mjs";
+
+test("pages history and nested replies, deduplicates broadcasts and reuses unchanged threads", async () => {
+  const parent = { ts: "1", reply_count: 2, latest_reply: "3" };
+  const second = { ts: "3", thread_ts: "1" };
+  let requests = 0;
+  async function call(method, { cursor }) {
+    if (method === "conversations.info") return { channel: { last_read: "1" } };
+    if (method === "conversations.history")
+      return cursor
+        ? { messages: [parent] }
+        : { messages: [second], response_metadata: { next_cursor: "more" } };
+    requests++;
+    return cursor
+      ? { messages: [second] }
+      : {
+          messages: [parent, { ts: "2", thread_ts: "1" }],
+          response_metadata: { next_cursor: "next" },
+        };
+  }
+  const row = await history(call, "C");
+  assert.equal(row.complete, true);
+  assert.deepEqual(
+    row.messages.map((m) => m.ts),
+    ["1", "2", "3"],
+  );
+  assert.deepEqual(await history(call, "C", row), row);
+  assert.equal(requests, 2);
+});
+
+test("missing cursors and truncated pages cannot advance reads", async () => {
+  const row = await history(
+    async (method) => (method === "conversations.info" ? { channel: {} } : { messages: [] }),
+    "D",
+  );
+  assert.equal(row.complete, false);
+  await assert.rejects(
+    history(
+      async (method) =>
+        method === "conversations.info"
+          ? { channel: { last_read: "2" } }
+          : { messages: [], has_more: true },
+      "D",
+    ),
+    /incomplete_page/,
+  );
+  const dispatch = companion(async () => assert.fail("unexpected Slack request"));
+  await assert.rejects(
+    dispatch("conversations.mark", { channel: "C", ts: "3" }),
+    /incomplete_history/,
+  );
+  await assert.rejects(dispatch("chat.delete", {}), /invalid_request/);
+});
+
+test("only paired frontend requests reach the companion", async () => {
+  let calls = 0;
+  const api = handler(async () => {
+    calls++;
+    return { ok: true };
+  }, "pair");
+  async function request(origin, code) {
+    const req = {
+      method: "POST",
+      url: "/api",
+      headers: { origin, host: "127.0.0.1:47477", authorization: "Bearer " + code },
+      setEncoding() {},
+      async *[Symbol.asyncIterator]() {
+        yield '{"method":"snapshot"}';
+      },
+    };
+    const res = {
+      status: 200,
+      setHeader() {},
+      writeHead(status) {
+        this.status = status;
+        return this;
+      },
+      end() {},
+    };
+    await api(req, res);
+    return res.status;
+  }
+  assert.equal(await request("https://example.com", "pair"), 403);
+  assert.equal(await request("t3code://app", "wrong"), 401);
+  assert.equal(await request("t3code://app", "pair"), 200);
+  assert.equal(calls, 1);
+});
+
+test("writes use JSON and never retry ambiguous failures", async () => {
+  let count = 0;
+  const call = slackClient("test", async (url, options) => {
+    count++;
+    assert.equal(url.href, "https://slack.com/api/chat.postMessage");
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers.Authorization, "Bearer test");
+    assert.deepEqual(JSON.parse(options.body), { text: "Hello" });
+    return new Response("", { status: 503 });
+  });
+  await assert.rejects(call("chat.postMessage", { text: "Hello" }), /slack_http_503/);
+  assert.equal(count, 1);
+});

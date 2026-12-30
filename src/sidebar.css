@@ -1,0 +1,86 @@
+.slack-pane {
+  padding: 6px 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.slack-controls,
+.slack-pane form,
+.slack-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.slack-pane :is(input, select) {
+  flex: 1;
+  min-width: 0;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px;
+}
+.slack-pane button,
+.slack-dialog > header button {
+  cursor: pointer;
+  padding: 5px;
+  border-radius: 6px;
+}
+.slack-pane button:hover,
+.slack-dialog > header button:hover {
+  background: var(--accent);
+}
+.slack-pane button[aria-pressed="false"] {
+  opacity: 0.7;
+}
+.slack-row {
+  display: block;
+  text-align: left;
+  width: 100%;
+  margin-top: 3px;
+}
+.slack-row span,
+.slack-row small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.slack-row span {
+  font-weight: 550;
+}
+.slack-row small,
+.slack-pane p {
+  color: var(--muted-foreground);
+}
+.slack-row i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4299ed;
+  margin-right: 7px;
+}
+.slack-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+  background: var(--background);
+  color: var(--foreground);
+  width: min(850px, 95vw);
+  height: 88dvh;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  overflow: auto;
+}
+.slack-dialog::backdrop {
+  background: #0006;
+}
+.slack-dialog > header {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+  font-size: 16px;
+}

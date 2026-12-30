@@ -1,0 +1,258 @@
+import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+
+const address = "127.0.0.1:47477";
+const methods = new Set([
+  "chat.getPermalink",
+  "chat.postMessage",
+  "chat.update",
+  "chat.scheduleMessage",
+  "reactions.add",
+  "reactions.remove",
+  "conversations.mark",
+]);
+
+export function slackClient(token, request = fetch) {
+  const next = new Map();
+  return async (method, params = {}) => {
+    const write = methods.has(method) && method !== "chat.getPermalink";
+    const url = new URL("https://slack.com/api/" + method);
+    if (!write) url.search = new URLSearchParams(params).toString();
+    const headers = { Authorization: "Bearer " + token };
+    if (write) headers["Content-Type"] = "application/json; charset=utf-8";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const remaining = (next.get(method) ?? 0) - Date.now();
+      if (remaining > 0) await delay(remaining);
+      const response = await request(url, {
+        method: write ? "POST" : "GET",
+        headers,
+        redirect: "error",
+        body: write ? JSON.stringify(params) : undefined,
+        signal: AbortSignal.timeout(30000),
+      });
+      if (response.status === 429) {
+        next.set(method, Date.now() + 1000 * (Number(response.headers.get("retry-after")) || 60));
+        if (write) throw Error("ratelimited");
+        continue;
+      }
+      if (!response.ok) throw Error("slack_http_" + response.status);
+      const result = await response.json();
+      if (!result.ok) throw Error(result.error || "slack_error");
+      return result;
+    }
+    throw Error("ratelimited");
+  };
+}
+
+async function pages(call, method, key, params = {}) {
+  const values = [];
+  const visited = new Set();
+  let cursor = "";
+  do {
+    if (visited.has(cursor)) throw Error("repeated_cursor");
+    visited.add(cursor);
+    const page = await call(method, { ...params, limit: 200, ...(cursor && { cursor }) });
+    if (!Array.isArray(page[key])) throw Error("incomplete_page");
+    values.push(...page[key]);
+    cursor = page.response_metadata?.next_cursor?.trim();
+    if (!cursor && page.has_more) throw Error("incomplete_page");
+  } while (cursor);
+  return values;
+}
+
+export async function history(call, channel, previous, force = false) {
+  const { channel: info } = await call("conversations.info", { channel });
+  const parents = await pages(call, "conversations.history", "messages", { channel });
+  const messages = new Map(parents.map((m) => [m.ts, m]));
+  const cached = new Map();
+  for (const m of previous?.messages ?? []) {
+    if (!m.thread_ts || m.thread_ts === m.ts) continue;
+    if (!cached.has(m.thread_ts)) cached.set(m.thread_ts, []);
+    cached.get(m.thread_ts).push(m);
+  }
+  let complete = Boolean(info.last_read);
+  for (const parent of parents) {
+    if (!parent.reply_count) continue;
+    const old = cached.get(parent.ts);
+    const replies =
+      !force && old?.length === parent.reply_count && old.at(-1).ts === parent.latest_reply
+        ? old
+        : (
+            await pages(call, "conversations.replies", "messages", { channel, ts: parent.ts })
+          ).filter((m) => m.ts !== parent.ts);
+    if (replies.length !== parent.reply_count) complete = false;
+    for (const reply of replies) messages.set(reply.ts, reply);
+  }
+  return {
+    last_read: info.last_read || "0",
+    complete,
+    messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)),
+  };
+}
+
+export function companion(call) {
+  let identity, directory, syncing;
+  let updated = 0;
+  const channels = new Map();
+  const errors = new Map();
+  const pending = new Map();
+
+  function refresh(id, force = false) {
+    if (pending.has(id)) {
+      if (force) return pending.get(id).then(() => refresh(id, true));
+      return pending.get(id);
+    }
+    const row = channels.get(id);
+    if (!row) return;
+    const work = history(call, id, row, force)
+      .then((result) => {
+        if (Number(row.last_read) > Number(result.last_read)) result.last_read = row.last_read;
+        Object.assign(row, result);
+        errors.delete(id);
+      })
+      .catch((error) => {
+        row.complete = false;
+        errors.set(id, row.name + ": " + error.message);
+      })
+      .finally(() => pending.delete(id));
+    pending.set(id, work);
+    return work;
+  }
+
+  async function sync() {
+    const ids = [...channels.keys()];
+    async function worker() {
+      while (ids.length) await refresh(ids.shift());
+    }
+    await Promise.all([worker(), worker()]);
+    updated = Date.now();
+  }
+
+  async function load() {
+    const [auth, members, emoji, rooms] = await Promise.all([
+      call("auth.test"),
+      pages(call, "users.list", "members"),
+      call("emoji.list"),
+      pages(call, "users.conversations", "channels", {
+        types: "public_channel,private_channel,im,mpim",
+        exclude_archived: true,
+      }),
+    ]);
+    const users = Object.fromEntries(
+      members.map((u) => [u.id, u.profile?.display_name || u.real_name || u.name || u.id]),
+    );
+    identity = { viewer: auth.user_id, team: auth.team_id, users, emoji: emoji.emoji };
+    const current = new Set(rooms.map((room) => room.id));
+    for (const id of channels.keys()) {
+      if (!current.has(id)) {
+        channels.delete(id);
+        errors.delete(id);
+      }
+    }
+    for (const room of rooms) {
+      const row = channels.get(room.id) ?? {
+        id: room.id,
+        messages: [],
+        complete: false,
+        last_read: "0",
+      };
+      row.name = users[room.user] || room.name || room.user || room.id;
+      row.direct = Boolean(room.is_im || room.is_mpim);
+      channels.set(room.id, row);
+    }
+    directory = Date.now();
+  }
+
+  let loading;
+  return async (method, params = {}) => {
+    if (method === "snapshot") {
+      if (!directory || Date.now() - directory > 300000) {
+        loading ??= load().finally(() => {
+          loading = undefined;
+        });
+        await loading;
+      }
+      if (!syncing && Date.now() - updated > 30000) {
+        syncing = sync().finally(() => {
+          syncing = undefined;
+        });
+      }
+      return {
+        ok: true,
+        ...identity,
+        channels: [...channels.values()],
+        loading: Boolean(syncing || pending.size),
+        errors: [...errors.values()],
+      };
+    }
+    if (
+      !methods.has(method) ||
+      !params ||
+      typeof params !== "object" ||
+      Object.hasOwn(params, "token")
+    )
+      throw Error("invalid_request");
+    if (method === "conversations.mark") {
+      const row = channels.get(params.channel);
+      if (!row?.complete || !row.messages.some((m) => m.ts === params.ts))
+        throw Error("incomplete_history");
+      const { channel } = await call("conversations.info", { channel: params.channel });
+      if (!channel.last_read) throw Error("missing_cursor");
+      if (Number(channel.last_read) >= Number(params.ts)) return { ok: true };
+    }
+    const result = await call(method, params);
+    if (method === "conversations.mark") channels.get(params.channel).last_read = params.ts;
+    else if (method !== "chat.getPermalink" && method !== "chat.scheduleMessage") {
+      void refresh(params.channel, true);
+    }
+    return result;
+  };
+}
+
+export function handler(dispatch, code) {
+  return async (req, res) => {
+    const origin = req.headers.origin;
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Type", "application/json");
+    function fail(status, error) {
+      res.writeHead(status).end(JSON.stringify({ ok: false, error }));
+    }
+    if (req.headers.host !== address || req.url !== "/api") return fail(404, "not_found");
+    if (origin) {
+      if (
+        !["t3code://app", "t3code-dev://app"].includes(origin) &&
+        !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+      )
+        return fail(403, "origin_denied");
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+      res.setHeader("Access-Control-Allow-Methods", "POST");
+    }
+    if (req.method === "OPTIONS") return res.writeHead(204).end();
+    if (req.method !== "POST" || req.headers.authorization !== "Bearer " + code)
+      return fail(401, "invalid_pairing_code");
+    try {
+      let body = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) {
+        body += chunk;
+        if (body.length > 1000000) return fail(413, "too_large");
+      }
+      const { method, params } = JSON.parse(body);
+      res.end(JSON.stringify(await dispatch(method, params)));
+    } catch (error) {
+      fail(200, /^[a-z0-9_]+$/.test(error.message) ? error.message : "request_failed");
+    }
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const token = process.env.SLACK_USER_TOKEN;
+  if (!token?.startsWith("xoxp-")) throw Error("Set SLACK_USER_TOKEN to a Slack user token");
+  const code = randomBytes(24).toString("base64url");
+  createServer(handler(companion(slackClient(token)), code)).listen(47477, "127.0.0.1", () => {
+    console.log("Local companion pairing code:", code);
+  });
+}

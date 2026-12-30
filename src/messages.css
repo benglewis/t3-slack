@@ -1,0 +1,132 @@
+.sl-messages {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  line-height: 1.55;
+  font-size: 16px;
+  --sl-edge: color-mix(in srgb, currentColor 16%, transparent);
+  --sl-tint: color-mix(in srgb, currentColor 6%, transparent);
+  & .sl-history {
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+  }
+  & article {
+    padding: 16px;
+    border-inline-start: 3px solid transparent;
+    overflow-wrap: anywhere;
+  }
+  & article[data-unread="true"] {
+    border-color: #26a895;
+    background: color-mix(in srgb, #26a895 7%, transparent);
+  }
+  & .sl-reply {
+    margin-inline-start: 24px;
+    border-inline-start-color: var(--sl-edge);
+  }
+  & header,
+  & .sl-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 15px;
+  }
+  & time {
+    opacity: 0.73;
+  }
+  & .sl-body,
+  & pre {
+    white-space: pre-wrap;
+  }
+  & code,
+  & pre,
+  & mark {
+    background: var(--sl-tint);
+    color: inherit;
+    border-radius: 5px;
+    padding: 2px 4px;
+  }
+  & mark,
+  & button[aria-pressed="true"] {
+    background: color-mix(in srgb, #e4b325 20%, transparent);
+  }
+  & a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  & blockquote {
+    border-left: 3px solid var(--sl-edge);
+    padding-left: 12px;
+    margin-block: 8px;
+  }
+  & ul,
+  & ol {
+    padding-left: 1.5em;
+    list-style: revert;
+  }
+  & .sl-emoji {
+    display: inline;
+    height: 1.3em;
+    width: 1.3em;
+    object-fit: contain;
+    vertical-align: middle;
+  }
+  & button {
+    cursor: pointer;
+    padding: 4px 7px;
+    border-radius: 6px;
+  }
+  & button:hover {
+    background: var(--sl-tint);
+  }
+  & button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  & .sl-menu {
+    padding: 8px;
+    border: 1px solid var(--sl-edge);
+    border-radius: 10px;
+  }
+  & .sl-menu > div {
+    max-height: 18vh;
+    overflow: auto;
+  }
+  & .sl-menu button {
+    font-size: 18px;
+  }
+  & .sl-compose {
+    padding: 10px;
+    border-top: 1px solid var(--sl-edge);
+    overflow: auto;
+    max-height: 60%;
+  }
+  & textarea,
+  & input,
+  & select {
+    border: 1px solid var(--sl-edge);
+    padding: 6px 10px;
+    border-radius: 8px;
+    max-width: 100%;
+  }
+  & textarea {
+    display: block;
+    width: 100%;
+    min-height: 88px;
+    margin: 6px 0;
+    resize: vertical;
+  }
+  & .sl-send,
+  & .sl-send:hover {
+    background: #096456;
+    color: white;
+    margin-left: auto;
+    padding: 7px 14px;
+  }
+  & [role="alert"] {
+    color: light-dark(#af2617, #ffad9c);
+  }
+}

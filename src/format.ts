@@ -1,0 +1,189 @@
+import { marked, type Token } from "marked";
+
+export interface Part {
+  type: string;
+  text?: string;
+  url?: string;
+  name?: string;
+  user_id?: string;
+  channel_id?: string;
+  range?: string;
+  unicode?: string;
+  skin_tone?: number;
+  indent?: number;
+  offset?: number;
+  style?: Record<string, boolean> | string;
+  elements?: Part[];
+}
+
+export function linkLabel(url: string) {
+  try {
+    const { hostname, pathname } = new URL(url);
+    const github = pathname.match(/^\/([^/]+\/[^/]+)\/(pull|issues)\/(\d+)/);
+    if (hostname === "github.com" && github) return github[1] + "#" + github[3];
+    const linear = pathname.match(/\/issue\/([^/]+)(?:\/([^/]+))?/);
+    if (hostname === "linear.app" && linear)
+      return [linear[1], linear[2]?.replaceAll("-", " ")].filter(Boolean).join(" · ");
+  } catch {}
+  return url;
+}
+
+function inline(tokens: Token[], style: Record<string, boolean> = {}): Part[] {
+  const props = Object.keys(style).length ? { style } : {};
+  const text = (value: string): Part => ({ type: "text", text: value, ...props });
+  return tokens.flatMap<Part>((token) => {
+    switch (token.type) {
+      case "strong":
+      case "em":
+      case "del":
+        return inline(token.tokens ?? [], {
+          ...style,
+          [token.type === "strong" ? "bold" : token.type === "em" ? "italic" : "strike"]: true,
+        });
+      case "codespan":
+        return [{ type: "text", text: token.text, style: { ...style, code: true } }];
+      case "br":
+        return [text("\n")];
+      case "link":
+      case "image":
+        return /^(https?:\/\/|mailto:)/i.test(token.href)
+          ? [
+              {
+                type: "link",
+                url: token.href,
+                text: token.text && token.text !== token.href ? token.text : linkLabel(token.href),
+                ...props,
+              },
+            ]
+          : [text(token.raw)];
+      default: {
+        const value: string = token.type === "escape" ? token.text : token.raw;
+        return value
+          .split(/(<@[UW][A-Z0-9]+>|<#[CG][A-Z0-9]+>|:[\w+-]+:(?::skin-tone-[2-6]:)?)/g)
+          .filter(Boolean)
+          .map((piece) => {
+            if (piece.startsWith("<@") && /^<@[UW][A-Z0-9]+>$/.test(piece))
+              return { type: "user", user_id: piece.slice(2, -1), ...props };
+            if (/^<#[CG][A-Z0-9]+>$/.test(piece))
+              return { type: "channel", channel_id: piece.slice(2, -1), ...props };
+            if (/^:[\w+-]+:(?::skin-tone-[2-6]:)?$/.test(piece)) {
+              const [, name, , tone] = piece.split(":");
+              return { type: "emoji", name, ...(tone ? { skin_tone: Number(tone.at(-1)) } : {}) };
+            }
+            return text(piece);
+          });
+      }
+    }
+  });
+}
+
+function blocks(tokens: Token[], indent = 0): Part[] {
+  const parts: Part[] = [];
+  for (const token of tokens) {
+    switch (token.type) {
+      case "space":
+        break;
+      case "list": {
+        let list: Part | undefined;
+        let offset = Number(token.start || 1) - 1;
+        for (const item of token.items) {
+          if (!list) {
+            list = {
+              type: "rich_text_list",
+              style: token.ordered ? "ordered" : "bullet",
+              indent,
+              elements: [],
+              ...(token.ordered ? { offset } : {}),
+            };
+            parts.push(list);
+          }
+          const body = item.tokens
+            .filter((t: Token) => t.type !== "list")
+            .map((t: Token) => t.raw)
+            .join("")
+            .trim();
+          list.elements!.push({
+            type: "rich_text_section",
+            elements: inline(marked.Lexer.lexInline(body || " ")),
+          });
+          offset++;
+          const nested = item.tokens.filter((t: Token) => t.type === "list");
+          if (nested.length) {
+            parts.push(...blocks(nested, indent + 1));
+            list = undefined;
+          }
+        }
+        break;
+      }
+      case "code":
+        parts.push({
+          type: "rich_text_preformatted",
+          elements: [{ type: "text", text: token.text || " " }],
+        });
+        break;
+      case "blockquote":
+        parts.push({
+          type: "rich_text_quote",
+          elements: inline(marked.Lexer.lexInline(token.text)),
+        });
+        break;
+      default: {
+        const body =
+          "tokens" in token && token.tokens ? token.tokens : marked.Lexer.lexInline(token.raw);
+        const elements = inline(body, token.type === "heading" ? { bold: true } : {});
+        if (elements.length) parts.push({ type: "rich_text_section", elements });
+      }
+    }
+  }
+  return parts;
+}
+
+export function richText(markdown: string): Part[] {
+  return [{ type: "rich_text", elements: blocks(marked.lexer(markdown)) }];
+}
+
+export function markdown(p: Part): string {
+  const children = p.elements ?? [];
+  const content = children.map(markdown).join("");
+  let value = p.text ?? content;
+  switch (p.type) {
+    case "rich_text":
+      return children.map(markdown).join("\n\n");
+    case "rich_text_preformatted":
+      return "```\n" + content + "\n```";
+    case "rich_text_quote":
+      return content.replace(/^/gm, "> ");
+    case "rich_text_list":
+      return children
+        .map(
+          (c, i) =>
+            "  ".repeat(p.indent ?? 0) +
+            (p.style === "ordered" ? i + 1 + (p.offset ?? 0) + ". " : "- ") +
+            markdown(c),
+        )
+        .join("\n");
+    case "user":
+      value = "<@" + p.user_id + ">";
+      break;
+    case "channel":
+      value = "<#" + p.channel_id + ">";
+      break;
+    case "emoji":
+      value = ":" + p.name + ":" + (p.skin_tone ? ":skin-tone-" + p.skin_tone + ":" : "");
+      break;
+    case "link":
+      value = "[" + (p.text || p.url) + "](" + p.url + ")";
+      break;
+  }
+  if (typeof p.style === "object") {
+    for (const [key, mark] of Object.entries({
+      code: "`",
+      bold: "**",
+      italic: "_",
+      strike: "~~",
+    })) {
+      if (p.style[key]) value = mark + value + mark;
+    }
+  }
+  return value;
+}
