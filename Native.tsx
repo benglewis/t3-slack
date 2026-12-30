@@ -55,6 +55,7 @@ const icons = {
   "Toggle VIP": Star,
   Strike: Strikethrough,
   Cancel: X,
+  Unsnooze: X,
   "Show more Slack conversations": ChevronsDown,
 };
 export function Action({ label, ...props }) {
@@ -158,3 +159,22 @@ export function Picker({ label, open, onOpenChange, children }) {
 }
 export { resolveThreadActivityTimestamp as activityTime } from "@t3tools/client-runtime/state/thread-sort";
 export { RelativeTimeLabel } from "./sidebar/SidebarThreadRow";
+
+import { SnoozeMenuButton } from "./sidebar/SidebarThreadRow";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { useClientSettings } from "../hooks/useSettings";
+export function Snooze({ schedule, dismiss }) {
+  const [open, setOpen] = useState(false);
+  const environmentId = usePrimaryEnvironmentId();
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  return (
+    <SnoozeMenuButton
+      open={open}
+      onOpenChange={setOpen}
+      environmentId={environmentId}
+      timestampFormat={timestampFormat}
+      onSnooze={({ snoozedUntil }) => schedule(Date.parse(snoozedUntil))}
+      onDismissWoke={dismiss ?? null}
+    />
+  );
+}

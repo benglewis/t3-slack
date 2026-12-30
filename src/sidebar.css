@@ -77,3 +77,11 @@
 .slack-pane.sl-interleaved {
   padding-block: 0;
 }
+.sl-interleaved {
+  display: flex;
+  align-items: center;
+}
+.sl-interleaved .slack-row {
+  min-width: 0;
+  flex: 1;
+}

@@ -32,3 +32,11 @@ Channel join notices are hidden. When Slack supplies a missing or zero read curs
 ## Verification
 
 Run `npm run check` and `npm test`. Tests use synthetic data. Verify against a test workspace before relying on message delivery or cursor synchronization.
+
+### Snooze a Slack thread
+
+Use the clock on a sidebar row or a message to choose a T3 preset or custom time. One snooze covers the whole DM, group DM or channel thread. Choosing another message in that thread replaces the reminder. Open **Snoozed** to view it or cancel with ×.
+
+At the deadline, the thread returns to the main list with **Woke**, subject to your Slack filters. Open it to jump to the chosen message. Use the alarm to dismiss or snooze again. Dismissal restores normal unread and Settled placement.
+
+Wake times and message identifiers stay in this frontend’s local storage per Slack workspace and account. Reconnect in the same browser profile to see overdue reminders. Clearing site data removes them. Snoozes require no Slack permissions, send no notifications while the frontend is closed and leave Slack read cursors unchanged.

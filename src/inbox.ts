@@ -51,3 +51,12 @@ export function interleave<T>(
   if (!slack.length) return code.flatMap((group) => group.rows);
   return [...code, ...slack].sort((a, b) => b.time - a.time).flatMap((group) => group.rows);
 }
+
+export type Reminder = { until: number; ts: string; root: string; channel: string };
+export function partitionReminders(saved: Record<string, Reminder>, now: number) {
+  const sleeping: [string, Reminder][] = [];
+  const due: [string, Reminder][] = [];
+  for (const entry of Object.entries(saved)) (entry[1].until > now ? sleeping : due).push(entry);
+  sleeping.sort((a, b) => a[1].until - b[1].until);
+  return { sleeping, due };
+}

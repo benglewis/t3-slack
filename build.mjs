@@ -43,6 +43,26 @@ if (!code.includes("<SlackList ")) {
     "return <SlackList items={items} expanded={settledShelfExpanded}/>;" +
     code.slice(end + 13);
 }
+const rowFile = resolve(dir, "sidebar/SidebarThreadRow.tsx");
+const rowSource = readFileSync(rowFile, "utf8");
+if (!rowSource.includes("export function SnoozeMenuButton("))
+  writeFileSync(
+    rowFile,
+    rowSource.replace("function SnoozeMenuButton(", "export function SnoozeMenuButton("),
+  );
+code = code.replace(
+  "import {SlackList,SlackSearch}",
+  "import {SlackList,SlackSearch,useSlackSnoozedCount}",
+);
+if (!code.includes("const slackSleeping")) {
+  insert(
+    "const [snoozedShelfExpanded,",
+    "const slackSleeping = useSlackSnoozedCount();\n  const [snoozedShelfExpanded,",
+  );
+  code = code
+    .replaceAll("snoozedThreads.length", "(snoozedThreads.length + slackSleeping)")
+    .replace("<SlackList items=", "<SlackList sleepingExpanded={snoozedShelfExpanded} items=");
+}
 const sidebar = code;
 const layout = resolve(dir, "AppSidebarLayout.tsx");
 code = readFileSync(layout, "utf8");
@@ -72,7 +92,7 @@ await build({
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function SlackList(props:{items:ReactNode[];expanded:boolean}):ReactNode;',
+  'import type {ReactNode} from "react"; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
 );
 writeFileSync(file, sidebar);
 writeFileSync(layout, code);

@@ -49,3 +49,17 @@ test("interleaves activity in milliseconds and keeps code groups together", asyn
   assert.deepEqual(interleave(code, []), ["older", "group", "member"]);
   assert.deepEqual(interleave([], slack), ["new reply", "DM"]);
 });
+
+import { partitionReminders } from "./src/inbox.ts";
+test("local snoozes wake at the deadline and after resuming without losing message targets", () => {
+  const saved = JSON.parse(
+    JSON.stringify({ a: { until: 300, ts: "1" }, b: { until: 200, ts: "2" } }),
+  );
+  assert.deepEqual(
+    partitionReminders(saved, 100).sleeping.map(([id]) => id),
+    ["b", "a"],
+  );
+  assert.deepEqual(partitionReminders(saved, 200).due, [["b", saved.b]]);
+  assert.deepEqual(partitionReminders(saved, 500).due, Object.entries(saved));
+  assert.deepEqual(partitionReminders({}, 500).due, []);
+});

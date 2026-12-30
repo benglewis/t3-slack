@@ -49,6 +49,7 @@ interface Props {
   vips: Set<string>;
   toggleVip: (id: string) => void;
   unread: (ts: string) => boolean;
+  reminder: (message: SlackMessage) => ReactNode;
   markUnread: (ts: string) => void;
   observe: (el: HTMLElement | null, ts: string) => void;
 }
@@ -468,6 +469,7 @@ export default function Messages(p: Props) {
                     }}
                   />
                 )}
+                {p.reminder(m)}
                 <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
               </div>
 

@@ -40,3 +40,4 @@ export const Picker: ComponentType<{
 }>;
 export function activityTime(thread: unknown): string | null;
 export const RelativeTimeLabel: ComponentType<{ timestamp: string }>;
+export const Snooze: ComponentType<{ schedule: (until: number) => void; dismiss?: () => void }>;

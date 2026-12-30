@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Snooze,
   RelativeTimeLabel,
   activityTime,
   Action,
@@ -19,6 +20,8 @@ import Messages, { type SlackMessage } from "./Messages";
 import { useReads } from "./reads";
 import { interleave, filters, inPane, type Pane, type Preferences } from "./inbox";
 import "./sidebar.css";
+import { useSnoozes } from "./snoozes";
+import type { Reminder } from "./inbox";
 
 type Channel = {
   id: string;
@@ -151,6 +154,7 @@ function useInbox() {
   const reads = useReads(snapshot, api);
   const all = useMemo(() => (snapshot ? rows(snapshot) : []), [snapshot]);
   const key = "slack.sidebar:" + snapshot?.team + ":" + snapshot?.viewer;
+  const reminders = useSnoozes(key);
   const [saved, save] = useState<Record<string, { prefs: Preferences; ids: string[] }>>({});
   const { prefs, ids } = useMemo(
     () =>
@@ -186,6 +190,7 @@ function useInbox() {
     refresh();
   }
   return {
+    reminders,
     connect,
     fetching,
     loadHistory,
@@ -250,6 +255,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
         vips={state.vips}
         toggleVip={state.toggleVip}
         unread={(ts) => reads.unread(row.channel.id, ts)}
+        reminder={(m) => <ReminderButton id={row.id} target={target(row.channel.id, m)} />}
         markUnread={(ts) => reads.markUnread(row.channel.id, ts)}
         observe={(el, ts) => reads.observe(row.channel.id, el, ts)}
       />
@@ -259,7 +265,81 @@ export function SlackContent({ children }: { children: ReactNode }) {
 function rowKey(node: ReactNode) {
   return isValidElement(node) ? String(node.key) : "";
 }
-export function SlackList({ items, expanded }: { items: ReactNode[]; expanded: boolean }) {
+export function useSlackSnoozedCount() {
+  return useContext(Context)!.reminders.sleeping.length;
+}
+function target(channel: string, m: SlackMessage) {
+  return { channel, root: m.thread_ts || m.ts, ts: m.ts };
+}
+function ReminderButton({ id, target }: { id: string; target: Omit<Reminder, "until"> }) {
+  const { reminders, selected, select } = useContext(Context)!;
+  const saved = reminders.saved[id];
+  const cancel = () => reminders.change(id);
+  if (saved?.ts === target.ts && reminders.sleeping.some(([key]) => key === id))
+    return <Action label="Unsnooze" onClick={cancel} />;
+  return (
+    <Snooze
+      dismiss={saved?.ts === target.ts ? cancel : undefined}
+      schedule={(until) => {
+        reminders.change(id, { ...target, until });
+        if (selected === id) select("");
+      }}
+    />
+  );
+}
+function ReminderRow({
+  id,
+  value,
+  awake = false,
+}: {
+  id: string;
+  value: Reminder;
+  awake?: boolean;
+}) {
+  const { snapshot, api, refresh, select } = useContext(Context)!;
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const room = snapshot?.channels.find((c) => c.id === value.channel);
+  const message = room?.messages.find((m) => m.ts === value.ts);
+  async function open() {
+    setBusy(true);
+    setError("");
+    try {
+      if (!message) {
+        await api("openResult", { channel: value.channel, root: value.root });
+        refresh();
+      }
+      select(id, value.ts);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="slack-pane sl-interleaved">
+      <button className="slack-row" disabled={busy || !room} onClick={() => void open()}>
+        <span>
+          {room ? (room.direct ? "" : "#") + room.name : "Slack"} ·{" "}
+          {awake ? "Woke" : new Date(value.until).toLocaleString()}
+        </span>
+        <small>{error || message?.text || "Open Slack message"}</small>
+      </button>
+      <ReminderButton id={id} target={value} />
+    </div>
+  );
+}
+export function SlackList({
+  items,
+  expanded,
+  sleepingExpanded,
+}: {
+  sleepingExpanded: boolean;
+  items: ReactNode[];
+  expanded: boolean;
+}) {
+  const { reminders } = useContext(Context)!;
+  const split = items.findIndex((n) => rowKey(n) === "settled-shelf-header");
   const start = items.findIndex((n) => rowKey(n) === "pinned-divider") + 1;
   const boundary = items.findIndex((n) =>
     ["working-shelf-header", "snoozed-shelf-header", "settled-shelf-header"].includes(rowKey(n)),
@@ -270,7 +350,10 @@ export function SlackList({ items, expanded }: { items: ReactNode[]; expanded: b
     <>
       {items.slice(0, start)}
       <SlackPane pane="regular" code={items.slice(start, end)} />
-      {items.slice(end, settled || items.length)}
+      {items.slice(end, split < 0 ? items.length : split)}
+      {sleepingExpanded &&
+        reminders.sleeping.map(([id, value]) => <ReminderRow key={id} id={id} value={value} />)}
+      {split >= 0 && items.slice(split, settled || items.length)}
       {expanded && <SlackPane pane="settled" code={settled ? items.slice(settled) : []} />}
     </>
   );
@@ -308,6 +391,7 @@ function groupRows(nodes: ReactNode[]) {
 function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
   const [older, setOlder] = useState("");
   const {
+    reminders,
     connect,
     token,
     snapshot,
@@ -356,23 +440,36 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       </>
     );
   const setting = prefs[pane];
+  function matches(channel: Channel, messages: SlackMessage[], awake = false) {
+    return inPane(
+      {
+        direct: channel.direct,
+        messages: messages.map((m) => ({
+          author: m.user || "",
+          mentions: Array.from((m.text || "").matchAll(/<@(\w+)(?:\|[^>]*)?>/g), (x) => x[1]),
+          unread: awake || reads.unread(channel.id, m.ts),
+        })),
+      },
+      pane,
+      prefs,
+      snapshot!.viewer,
+      vips,
+    );
+  }
+  const woke =
+    regular && setting.visible
+      ? reminders.due.filter(([id, value]) => {
+          const row = all.find((row) => row.id === id);
+          if (row) return matches(row.channel, row.messages, true);
+          const room = snapshot.channels.find((c) => c.id === value.channel);
+          return setting.filter === "all" || (!!room && matches(room, [{ ts: value.ts }], true));
+        })
+      : [];
   const items = all.filter(
     (row) =>
+      !reminders.saved[row.id] &&
       (regular || !older || row.channel.id === older) &&
-      inPane(
-        {
-          direct: row.channel.direct,
-          messages: row.messages.map((m) => ({
-            author: m.user || "",
-            mentions: Array.from((m.text || "").matchAll(/<@(\w+)(?:\|[^>]*)?>/g), (x) => x[1]),
-            unread: reads.unread(row.channel.id, m.ts),
-          })),
-        },
-        pane,
-        prefs,
-        snapshot.viewer,
-        vips,
-      ),
+      matches(row.channel, row.messages),
   );
   return (
     <>
@@ -382,7 +479,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
             aria-pressed={setting.visible}
             onClick={() => update({ ...prefs, [pane]: { ...setting, visible: !setting.visible } })}
           >
-            Slack {setting.visible ? items.length : "off"}
+            Slack {setting.visible ? items.length + woke.length : "off"}
           </button>
           <select
             aria-label={regular ? "Filter unread Slack" : "Filter settled Slack"}
@@ -446,9 +543,12 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
           </p>
         ) : null}
       </section>
-      {interleave<ReactNode>(
-        groupRows(code),
-        items.slice(0, limit).map((row) => ({
+      {interleave<ReactNode>(groupRows(code), [
+        ...woke.map(([id, value]) => ({
+          time: value.until,
+          rows: [<ReminderRow awake key={id} id={id} value={value} />],
+        })),
+        ...items.slice(0, limit).map((row) => ({
           time: Number(row.latest) * 1000,
           rows: [
             <div className="slack-pane sl-interleaved" key={"slack:" + row.id}>
@@ -490,10 +590,11 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                     </small>
                   )}
               </button>
+              <ReminderButton id={row.id} target={target(row.channel.id, row.messages.at(-1)!)} />
             </div>,
           ],
         })),
-      )}
+      ])}
       {items.length > limit && (
         <Action label="Show more Slack conversations" onClick={() => more(limit + 24)} />
       )}
