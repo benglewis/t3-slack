@@ -60,9 +60,9 @@ test("only paired frontend requests reach the companion", async () => {
     calls++;
     return { ok: true };
   }, "pair");
-  async function request(origin, code) {
+  async function request(origin, code, method = "POST") {
     const req = {
-      method: "POST",
+      method,
       url: "/api",
       headers: { origin, host: "127.0.0.1:47477", authorization: "Bearer " + code },
       setEncoding() {},
@@ -72,7 +72,8 @@ test("only paired frontend requests reach the companion", async () => {
     };
     const res = {
       status: 200,
-      setHeader() {},
+      headers: {},
+      setHeader(name, value) { this.headers[name] = value; },
       writeHead(status) {
         this.status = status;
         return this;
@@ -80,12 +81,20 @@ test("only paired frontend requests reach the companion", async () => {
       end() {},
     };
     await api(req, res);
+    if (origin === undefined) {
+      assert.equal(res.headers["Access-Control-Allow-Origin"], "t3code://app");
+      assert.equal(res.headers["Access-Control-Allow-Headers"], "Authorization, Content-Type");
+      assert.equal(res.headers["Access-Control-Allow-Methods"], "POST");
+    }
     return res.status;
   }
   assert.equal(await request("https://example.com", "pair"), 403);
   assert.equal(await request("t3code://app", "wrong"), 401);
   assert.equal(await request("t3code://app", "pair"), 200);
-  assert.equal(calls, 1);
+  assert.equal(await request(undefined, "", "OPTIONS"), 204);
+  assert.equal(await request(undefined, "wrong"), 401);
+  assert.equal(await request(undefined, "pair"), 200);
+  assert.equal(calls, 2);
 });
 
 test("writes use JSON and never retry ambiguous failures", async () => {

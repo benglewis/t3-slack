@@ -228,23 +228,22 @@ export function companion(call) {
 
 export function handler(dispatch, code) {
   return async (req, res) => {
-    const origin = req.headers.origin;
+    // T3 Desktop strips its synthetic Origin before sending requests to loopback.
+    const origin = req.headers.origin ?? "t3code://app";
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "application/json");
     function fail(status, error) {
       res.writeHead(status).end(JSON.stringify({ ok: false, error }));
     }
     if (req.headers.host !== address || req.url !== "/api") return fail(404, "not_found");
-    if (origin) {
-      if (
-        !["t3code://app", "t3code-dev://app"].includes(origin) &&
-        !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
-      )
-        return fail(403, "origin_denied");
-      res.setHeader("Access-Control-Allow-Origin", origin);
-      res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-      res.setHeader("Access-Control-Allow-Methods", "POST");
-    }
+    if (
+      !["t3code://app", "t3code-dev://app"].includes(origin) &&
+      !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    )
+      return fail(403, "origin_denied");
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    res.setHeader("Access-Control-Allow-Methods", "POST");
     if (req.method === "OPTIONS") return res.writeHead(204).end();
     if (req.method !== "POST" || req.headers.authorization !== "Bearer " + code)
       return fail(401, "invalid_pairing_code");
