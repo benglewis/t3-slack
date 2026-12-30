@@ -95,6 +95,8 @@ export async function history(call, channel, previous, force = false) {
 export function companion(call) {
   let identity, directory, syncing;
   let updated = 0;
+  let revision = 0;
+  let directoryRevision = 0;
   const channels = new Map();
   const errors = new Map();
   const pending = new Map();
@@ -109,10 +111,16 @@ export function companion(call) {
     const work = history(call, id, row, force)
       .then((result) => {
         if (Number(row.last_read) > Number(result.last_read)) result.last_read = row.last_read;
-        Object.assign(row, result);
+        if (row.last_read !== result.last_read || row.complete !== result.complete ||
+            row.messages.length !== result.messages.length ||
+            result.messages.some((message, i) => message !== row.messages[i] &&
+              JSON.stringify(message) !== JSON.stringify(row.messages[i]))) {
+          Object.assign(row, result, {revision: ++revision});
+        }
         errors.delete(id);
       })
       .catch((error) => {
+        if (row.complete) row.revision = ++revision;
         row.complete = false;
         errors.set(id, row.name + ": " + error.message);
       })
@@ -126,7 +134,7 @@ export function companion(call) {
     async function worker() {
       while (ids.length) await refresh(ids.shift());
     }
-    await Promise.all([worker(), worker()]);
+    await worker();
     updated = Date.now();
   }
 
@@ -162,6 +170,7 @@ export function companion(call) {
       row.direct = Boolean(room.is_im || room.is_mpim);
       channels.set(room.id, row);
     }
+    directoryRevision = ++revision;
     directory = Date.now();
   }
 
@@ -179,10 +188,14 @@ export function companion(call) {
           syncing = undefined;
         });
       }
+      const since = params.since;
+      const delta = Number.isSafeInteger(since) && since >= directoryRevision && since <= revision;
       return {
         ok: true,
-        ...identity,
-        channels: [...channels.values()],
+        revision,
+        delta,
+        ...(delta ? {} : identity),
+        channels: [...channels.values()].filter(row => !delta || row.revision > since),
         loading: Boolean(syncing || pending.size),
         errors: [...errors.values()],
       };
@@ -203,7 +216,9 @@ export function companion(call) {
       if (Number(channel.last_read) >= Number(params.ts)) return { ok: true };
     }
     const result = await call(method, params);
-    if (method === "conversations.mark") channels.get(params.channel).last_read = params.ts;
+    if (method === "conversations.mark") {
+      Object.assign(channels.get(params.channel), {last_read: params.ts, revision: ++revision});
+    }
     else if (method !== "chat.getPermalink" && method !== "chat.scheduleMessage") {
       void refresh(params.channel, true);
     }

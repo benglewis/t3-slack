@@ -28,12 +28,10 @@ export function useReads(
   if (account.key !== key) setAccount({ key, marks: load(key) });
   const { marks } = account;
   const plan = useMemo(() => readPlan(snapshot, marks), [snapshot, marks]);
-  const targets = useMemo(() => new Map<string, Target>(), [key]);
-  const byElement = useMemo(() => new WeakMap<HTMLElement, Target>(), [key]);
-  const suppressed = useMemo(() => new WeakSet<HTMLElement>(), [key]);
+  const targets = useRef(new Map<string, Target>());
+  const byElement = useRef(new WeakMap<HTMLElement, Target>());
+  const suppressed = useRef(new WeakSet<HTMLElement>());
   const observer = useRef<IntersectionObserver | null>(null);
-  const sent = useMemo(() => new Map<string, string>(), [key]);
-  const busy = useMemo(() => new Set<string>(), [key]);
   const sync = useEffectEvent(() => {
     return { api, plan };
   });
@@ -49,6 +47,8 @@ export function useReads(
 
   useEffect(() => {
     if (!key) return;
+    const sent = new Map<string, string>();
+    const busy = new Set<string>();
     const timer = setInterval(() => {
       const { api, plan } = sync();
       for (const [channel, ts] of plan.advance) {
@@ -70,23 +70,23 @@ export function useReads(
       }
     }, 5000);
     return () => clearInterval(timer);
-  }, [key, sent, busy]);
+  }, [key]);
 
   const observe = useCallback(
     (id: string, element: HTMLElement | null, ts: string) => {
       const name = id + ":" + ts;
-      const previous = targets.get(name);
+      const previous = targets.current.get(name);
       if (previous) {
         observer.current?.unobserve(previous.element);
-        byElement.delete(previous.element);
+        byElement.current.delete(previous.element);
       }
       if (!element) {
-        targets.delete(name);
+        targets.current.delete(name);
         return;
       }
       const target = { id, ts, element };
-      targets.set(name, target);
-      byElement.set(element, target);
+      targets.current.set(name, target);
+      byElement.current.set(element, target);
       observer.current?.observe(element);
     },
     [targets, byElement],
@@ -94,8 +94,8 @@ export function useReads(
 
   const markUnread = useCallback(
     (id: string, ts: string) => {
-      const target = targets.get(id + ":" + ts);
-      if (target) suppressed.add(target.element);
+      const target = targets.current.get(id + ":" + ts);
+      if (target) suppressed.current.add(target.element);
       setAccount((current) => ({ key, marks: updateMark(current.marks, id, ts, "unread") }));
     },
     [key, targets, suppressed],
@@ -109,10 +109,10 @@ export function useReads(
         for (const entry of entries) {
           const element = entry.target as HTMLElement;
           if (!entry.isIntersecting) {
-            suppressed.delete(element);
+            suppressed.current.delete(element);
             continue;
           }
-          if (suppressed.has(element) || !element.isConnected) continue;
+          if (suppressed.current.has(element) || !element.isConnected) continue;
           const rect = entry.intersectionRect;
           const hit = document.elementFromPoint(
             rect.left + rect.width / 2,
@@ -127,7 +127,7 @@ export function useReads(
             )
           )
             continue;
-          const target = byElement.get(element);
+          const target = byElement.current.get(element);
           if (target) visible.push(target);
         }
         if (visible.length)
@@ -143,7 +143,7 @@ export function useReads(
     observer.current = io;
     function recheck() {
       io.disconnect();
-      for (const { element } of targets.values()) io.observe(element);
+      for (const { element } of targets.current.values()) io.observe(element);
     }
     recheck();
     window.addEventListener("focus", recheck);

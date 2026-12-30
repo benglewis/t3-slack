@@ -101,3 +101,25 @@ test("writes use JSON and never retry ambiguous failures", async () => {
   await assert.rejects(call("chat.postMessage", { text: "Hello" }), /slack_http_503/);
   assert.equal(count, 1);
 });
+
+test("unchanged polls omit Slack history and directory data", async () => {
+  const dispatch = companion(async method => {
+    switch (method) {
+      case "auth.test": return { user_id: "U", team_id: "T" };
+      case "users.list": return { members: [] };
+      case "emoji.list": return { emoji: {} };
+      case "users.conversations": return { channels: [{ id: "C", name: "test" }] };
+      case "conversations.info": return { channel: { last_read: "1" } };
+      case "conversations.history": return { messages: [{ ts: "2", text: "hello" }] };
+      default: assert.fail(method);
+    }
+  });
+  const initial = await dispatch("snapshot");
+  await new Promise(resolve => setImmediate(resolve));
+  const update = await dispatch("snapshot", { since: initial.revision });
+  assert.equal(update.channels[0].messages[0].text, "hello");
+  const unchanged = await dispatch("snapshot", { since: update.revision });
+  assert.deepEqual(unchanged.channels, []);
+  assert.equal(unchanged.users, undefined);
+  assert.equal((await dispatch("snapshot")).channels.length, 1);
+});

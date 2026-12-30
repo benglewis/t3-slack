@@ -84,11 +84,22 @@ function useInbox() {
     if (!token) return;
     let active = true,
       timer: ReturnType<typeof setTimeout>;
+    let since: number | undefined;
     async function poll() {
       try {
-        const next = await api("snapshot", {});
+        const next = await api("snapshot", {since});
         if (active) {
-          setData(next);
+          since = next.revision;
+          setData((previous) => {
+            if (!previous || !next.delta) return next;
+            const changes = new Map<string, Channel>(next.channels.map((c: Channel) => [c.id, c]));
+            const channels = changes.size
+              ? previous.channels.map(c => changes.get(c.id) ?? c)
+              : previous.channels;
+            if (channels === previous.channels && previous.loading === next.loading &&
+              JSON.stringify(previous.errors) === JSON.stringify(next.errors)) return previous;
+            return {...previous, channels, loading: next.loading, errors: next.errors};
+          });
           setError("");
         }
       } catch (e) {
