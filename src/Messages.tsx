@@ -1,6 +1,6 @@
 import { Forward } from "./Forward";
 import type { Destination } from "./inbox";
-import { matchingUsers, mentionAt } from "./mentions";
+import { displayNames, editMentions, encodeMentions, matchingUsers, mentionAt } from "./mentions";
 import { useMemo, useEffect } from "react";
 import {
   Picker,
@@ -13,7 +13,7 @@ import {
 } from "./SlackNative";
 import { useState, useRef, type ReactNode } from "react";
 import data from "emoji-datasource/emoji.json";
-import { richText, markdown, linkLabel, type Part } from "./format";
+import { slackTarget, richText, markdown, linkLabel, type Part } from "./format";
 import "./messages.css";
 
 export interface SlackMessage {
@@ -27,6 +27,8 @@ export interface SlackMessage {
   blocks?: Part[];
   reactions?: { name: string; count: number; users?: string[] }[];
   attachments?: {
+    author_name?: string;
+    author_id?: string;
     title?: string;
     title_link?: string;
     from_url?: string;
@@ -46,7 +48,7 @@ interface Props {
   viewer: string;
   users: Record<string, string>;
   emoji: Record<string, string>;
-  channels: Destination[];
+  channels: (Destination & { messages: SlackMessage[] })[];
   api: (
     method: string,
     params: object,
@@ -128,7 +130,29 @@ function Picture({
 }
 
 export default function Messages(p: Props) {
-  const [draft, setDraft] = useState("");
+  const [draft, write] = useState("");
+  const bound = useRef<Parameters<typeof encodeMentions>[1]>([]);
+  function setDraft(next: string, caret?: number) {
+    bound.current = editMentions(draft, next, bound.current, caret);
+    write(next);
+  }
+  function beginEdit(text: string) {
+    bound.current = [];
+    write(displayNames(text, p.users, bound.current));
+  }
+  function addMention(id: string, start: number, end: number) {
+    const label = "@" + p.users[id];
+    const tail = draft.slice(end);
+    const before = draft.slice(0, start) + label + (/^[\s.,!?;:)]/.test(tail) ? "" : " ");
+    const next = before + tail;
+    input.current?.requestSelectionRange(next, { start: before.length, end: before.length });
+    setDraft(next, start);
+    bound.current.push({ start, label, id });
+    complete(null);
+    setPicker("");
+    setQuery("");
+    requestAnimationFrame(() => input.current?.focus());
+  }
   const [edit, setEdit] = useState<string>();
   const [thread, setThread] = useState<string>();
   const [time, setTime] = useState("");
@@ -172,6 +196,43 @@ export default function Messages(p: Props) {
     return glyph ?? ":" + name + ":";
   }
 
+  function messageLink(url: string, label?: string) {
+    const ref = slackTarget(url);
+    if (!ref) return link(url, label);
+    const room = p.channels.find((c) => c.id === ref.channel);
+
+    const location = room ? (room.direct ? room.name : "#" + room.name) : "Slack";
+    return link(url, label && label !== url ? label : "View message in " + location);
+  }
+  function previews(m: SlackMessage) {
+    const urls = new Set<string>(
+      m.text?.match(/https:\/\/[\w-]+\.slack\.com\/archives\/[^\s<>|]+/gi) ?? [],
+    );
+    function collect(b: Part) {
+      if (b.url) urls.add(b.url);
+      b.elements?.forEach(collect);
+    }
+    m.blocks?.forEach(collect);
+    const cards = new Map<string, ReactNode>();
+    for (const url of urls) {
+      const ref = slackTarget(url);
+      if (!ref) continue;
+      const room = p.channels.find((c) => c.id === ref.channel);
+      const source = room?.messages.find((x) => x.ts === ref.ts);
+      if (!room || !source || source === m) continue;
+      const id = ref.channel + ":" + ref.ts;
+      const author = p.users[source.user ?? ""] || source.username || "Slack";
+      cards.set(
+        id,
+        <blockquote className="sl-forward-card" key={id}>
+          <strong>{author}</strong> · {link(url, (room.direct ? "" : "#") + room.name)}
+          <div>{fallback(source.text || source.files?.[0]?.name || "Attachment")}</div>
+          <SlackTimestamp createdAt={new Date(Number(source.ts) * 1000).toISOString()} />
+        </blockquote>,
+      );
+    }
+    return cards;
+  }
   function part(b: Part, key: number): ReactNode {
     const body =
       b.type === "rich_text_preformatted"
@@ -202,15 +263,15 @@ export default function Messages(p: Props) {
     }
     let value: ReactNode = b.text;
     if (b.type === "text" && b.text && !(typeof b.style === "object" && b.style.code)) {
-      value = b.text
+      value = displayNames(b.text, p.users)
         .split(/(:[\w+-]+:(?::skin-tone-[2-6]:)?)/g)
         .map((piece, i) => (i % 2 ? <span key={i}>{emoji(piece.slice(1, -1))}</span> : piece));
     }
-    if (b.user_id) value = <mark>@{p.users[b.user_id] ?? b.user_id}</mark>;
+    if (b.user_id) value = <mark>@{p.users[b.user_id] ?? b.text ?? "Unknown user"}</mark>;
     if (b.channel_id)
       value = <mark>#{p.channels.find((c) => c.id === b.channel_id)?.name ?? b.channel_id}</mark>;
     if (b.range) value = <mark>@{b.range}</mark>;
-    if (b.url) value = link(b.url, b.text);
+    if (b.url) value = messageLink(b.url, b.text);
     if (b.type === "emoji" && b.name) value = emoji(b.name, b.skin_tone);
     if (typeof b.style === "object") {
       if (b.style.bold) value = <strong>{value}</strong>;
@@ -225,11 +286,12 @@ export default function Messages(p: Props) {
     return text.split(/(<[^>]+>|:[\w+-]+:|https?:\/\/[^\s<>]+)/g).map((s, key) => {
       if (s.startsWith("<")) {
         const [id = "", label] = s.slice(1, -1).split("|");
-        if (id.startsWith("@")) return part({ type: "user", user_id: id.slice(1) }, key);
+        if (id.startsWith("@"))
+          return part({ type: "user", user_id: id.slice(1), text: label }, key);
         if (id.startsWith("#")) return part({ type: "channel", channel_id: id.slice(1) }, key);
-        if (id.startsWith("http")) return <span key={key}>{link(id, label)}</span>;
+        if (id.startsWith("http")) return <span key={key}>{messageLink(id, label)}</span>;
       }
-      if (s.startsWith("http")) return <span key={key}>{link(s)}</span>;
+      if (s.startsWith("http")) return <span key={key}>{messageLink(s)}</span>;
       if (/^:[\w+-]+:$/.test(s)) return <span key={key}>{emoji(s.slice(1, -1))}</span>;
       return s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
     });
@@ -265,7 +327,7 @@ export default function Messages(p: Props) {
   }
   function send() {
     void run(async () => {
-      const text = draft.trim();
+      const text = encodeMentions(draft, bound.current).trim();
       if (!edit && scheduling && !time) throw Error("Choose a delivery time");
       if (!text) throw Error("Enter a message");
       const body = { channel, text, blocks: richText(text) };
@@ -300,14 +362,7 @@ export default function Messages(p: Props) {
   }, [active, completion]);
   function choose(id: string) {
     if (!completion || !input.current) return;
-    const tail = draft.slice(completion.end);
-    const before =
-      draft.slice(0, completion.start) + "<@" + id + ">" + (/^[\s.,!?;:)]/.test(tail) ? "" : " ");
-    const next = before + tail;
-    input.current.requestSelectionRange(next, { start: before.length, end: before.length });
-    complete(null);
-    setDraft(next);
-    input.current.focus();
+    addMention(id, completion.start, completion.end);
   }
   function insert(value: string, after = "") {
     const el = input.current;
@@ -404,8 +459,10 @@ export default function Messages(p: Props) {
                         aria-label={people ? p.users[id] : id}
                         title={people ? p.users[id] : id}
                         onClick={() => {
-                          if (people) insert("<@" + id + "> ");
-                          else if (m) react(m, id);
+                          if (people) {
+                            const range = input.current?.readSelectionRange();
+                            if (range) addMention(id, range.start, range.end);
+                          } else if (m) react(m, id);
                           else {
                             remember(id);
                             insert(":" + id + ":");
@@ -432,6 +489,7 @@ export default function Messages(p: Props) {
         messages={p.messages}
         unread={p.unread}
         renderRow={(m) => {
+          const cards = previews(m);
           const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
           const rich = m.blocks?.filter((b) => b.type === "rich_text");
           return (
@@ -458,12 +516,20 @@ export default function Messages(p: Props) {
                   <div key={i}>{link(f.permalink, f.name)}</div>
                 ),
               )}
-              {m.attachments?.map((a, i) => (
-                <blockquote key={i}>
-                  {link(a.title_link ?? a.from_url ?? a.original_url, a.title)}
-                  <div>{fallback(a.text ?? a.fallback ?? "")}</div>
-                </blockquote>
-              ))}
+              {Array.from(cards.values())}
+              {m.attachments?.map((a, i) => {
+                const url = a.from_url ?? a.original_url ?? a.title_link;
+                const ref = url && slackTarget(url);
+                if (ref && cards.has(ref.channel + ":" + ref.ts)) return null;
+                const author = p.users[a.author_id ?? ""] || a.author_name;
+                return (
+                  <blockquote className={ref ? "sl-forward-card" : undefined} key={i}>
+                    {author && <strong>{author} </strong>}
+                    {url ? messageLink(url, a.title) : a.title}
+                    <div>{fallback(a.text ?? a.fallback ?? "")}</div>
+                  </blockquote>
+                );
+              })}
               {!!m.reactions?.length && (
                 <div className="sl-reactions" role="group" aria-label="Reactions">
                   {m.reactions?.map((r) => (
@@ -506,7 +572,7 @@ export default function Messages(p: Props) {
                     disabled={!!draft || busy}
                     onClick={() => {
                       setEdit(m.ts);
-                      setDraft(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
+                      beginEdit(rich?.length ? rich.map(markdown).join("\n") : (m.text ?? ""));
                       setTime("");
                       input.current?.focus();
                     }}
@@ -592,8 +658,12 @@ export default function Messages(p: Props) {
             disabled={busy}
             value={draft}
             change={(text, caret) => {
-              setDraft(text);
-              const candidate = mentionAt(text, caret);
+              setDraft(text, caret);
+              const candidate = bound.current.some(
+                (b) => caret > b.start && caret <= b.start + b.label.length,
+              )
+                ? null
+                : mentionAt(text, caret);
               const range = candidate && input.current?.readSelectionRange();
               complete(range && range.start !== range.end ? null : candidate);
               highlight(0);

@@ -1,3 +1,5 @@
+import { displayNames } from "./mentions";
+import { RateNotice } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
 import {
   createContext,
@@ -64,11 +66,10 @@ function rows(data: Snapshot) {
         messages.sort((a, b) => a.ts.localeCompare(b.ts));
         const last = messages[messages.length - 1];
         const title = channel.direct ? channel.name : "#" + channel.name;
-        const preview =
-          (key === channel.id ? last : messages[0]).text?.replace(
-            /<@(\w+)>/g,
-            (_, id) => "@" + (data.users[id] || id),
-          ) || "Attachment";
+        const preview = displayNames(
+          (key === channel.id ? last : messages[0]).text || "Attachment",
+          data.users,
+        );
         return {
           id: channel.id + ":" + key,
           threadRoot: key === channel.id ? undefined : key,
@@ -388,7 +389,7 @@ function ReminderRow({
     <ConversationRow
       name={room?.name ?? "Slack"}
       direct={!!room?.direct}
-      preview={error || message?.text || "Open Slack message"}
+      preview={error || displayNames(message?.text || "Open Slack message", snapshot?.users ?? {})}
       status={awake ? "Woke" : new Date(value.until).toLocaleString()}
       disabled={busy || !room}
       open={() => void open()}
@@ -518,6 +519,8 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       </>
     );
   const setting = prefs[pane];
+  const retry = snapshot.progress?.retryAt;
+  const limited = retry && retry > Date.now();
   function matches(channel: Channel, messages: SlackMessage[], awake = false) {
     return inPane(
       {
@@ -603,18 +606,27 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
           {regular && <Action label="Disconnect Slack" onClick={() => connect("")} />}
         </div>
         {regular && error && <p role="alert">{error}</p>}
-        {regular && snapshot.loading && (
-          <p role="status">
-            {snapshot.progress
-              ? (snapshot.progress.phase === "recent"
-                  ? "Checking conversations"
-                  : "Loading unread history") +
-                " · " +
-                snapshot.progress.checked +
-                " / " +
-                snapshot.progress.total
-              : "Refreshing Slack…"}
-          </p>
+        {regular && (snapshot.loading || !!limited) && (
+          <div className="sl-progress">
+            <span role="status">
+              {snapshot.progress
+                ? (snapshot.progress.phase === "recent"
+                    ? "Checking conversations"
+                    : "Loading unread history") +
+                  " · " +
+                  snapshot.progress.checked +
+                  " / " +
+                  snapshot.progress.total
+                : "Refreshing Slack…"}
+            </span>
+            <span>
+              {limited && retry ? (
+                <RateNotice
+                  label={"Slack rate limit · retry at " + new Date(retry).toLocaleTimeString()}
+                />
+              ) : null}
+            </span>
+          </div>
         )}
         {!regular && setting.visible && (older || snapshot.channels.some((c) => c.before)) && (
           <div className="slack-controls">
@@ -643,11 +655,6 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
           </div>
         )}
         {!regular && historyError && <p role="alert">{historyError}</p>}
-        {regular && snapshot.progress?.retryAt && snapshot.progress.retryAt > Date.now() ? (
-          <p>
-            Slack rate limit · retry at {new Date(snapshot.progress.retryAt).toLocaleTimeString()}
-          </p>
-        ) : null}
       </section>
       {interleave<ReactNode>(groupRows(code), [
         ...woke.map(([id, value]) => ({
@@ -667,10 +674,11 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
               time={new Date(time).toISOString()}
               preview={
                 regular && (mention || !row.threadRoot)
-                  ? (
+                  ? displayNames(
                       (mention ?? row.messages.findLast((m) => reads.unread(row.channel.id, m.ts)))
-                        ?.text || "Attachment"
-                    ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
+                        ?.text || "Attachment",
+                      snapshot.users,
+                    )
                   : row.preview
               }
               replyCount={
@@ -773,7 +781,7 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
             <ConversationRow
               name={room.name}
               direct={room.direct}
-              preview={hit.text}
+              preview={displayNames(hit.text, snapshot.users)}
               key={id}
               disabled={busy}
               open={() =>

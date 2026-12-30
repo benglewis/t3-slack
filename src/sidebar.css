@@ -161,3 +161,24 @@
     margin-inline-end: 0;
   }
 }
+.sl-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.sl-progress > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sl-rate {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 20px;
+  color: var(--warning-foreground, currentColor);
+  cursor: help;
+}

@@ -57,3 +57,4 @@ export const ConversationRow: ComponentType<{
   children?: ReactNode;
 }>;
 export const SlackTimestamp: ComponentType<{ createdAt: string }>;
+export const RateNotice: ComponentType<{ label: string }>;

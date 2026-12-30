@@ -292,3 +292,16 @@
     transition: none;
   }
 }
+.sl-messages .sl-forward-card {
+  border-inline-start: 3px solid var(--border);
+  padding: 0.5rem 0.875rem;
+  background: var(--sl-tint);
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+.sl-forward-card > div {
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

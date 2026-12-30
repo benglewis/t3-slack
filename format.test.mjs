@@ -23,3 +23,32 @@ test("Slack blocks preserve lists, quotes, code and link labels", () => {
   assert.equal(linkLabel("https://github.com/owner/repo/pull/29"), "owner/repo#29");
   assert.equal(linkLabel("https://linear.app/team/issue/T-1/foo-bar"), "T-1 · foo bar");
 });
+
+import { displayNames, editMentions, encodeMentions } from "./src/mentions.ts";
+import { slackTarget } from "./src/format.ts";
+test("display names preserve distinct Slack identities across insertions and edits", () => {
+  const bindings = [];
+  const text = displayNames("<@U1> and <@U2|alex>", { U1: "Alex Kim", U2: "Alex Kim" }, bindings);
+  assert.equal(text, "@Alex Kim and @Alex Kim");
+  const next = "Hi " + text;
+  const moved = editMentions(text, next, bindings, 3);
+  assert.equal(encodeMentions(next, moved), "Hi <@U1> and <@U2>");
+  const edited = next.replace("Alex", "Sam");
+  assert.equal(
+    encodeMentions(edited, editMentions(next, edited, moved, 7)),
+    "Hi @Sam Kim and <@U2>",
+  );
+  assert.equal(encodeMentions("@Alex Kim", []), "@Alex Kim");
+});
+test("Slack forward links resolve the linked reply rather than its parent", () => {
+  assert.deepEqual(
+    slackTarget(
+      "https://team.slack.com/archives/C123/p1700000000123456?thread_ts=1699999999.000001",
+    ),
+    { channel: "C123", ts: "1700000000.123456" },
+  );
+  assert.equal(
+    slackTarget("https://team.slack.com.example.com/archives/C123/p1700000000123456"),
+    null,
+  );
+});

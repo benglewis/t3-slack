@@ -263,3 +263,15 @@ export function ConversationRow({
     </div>
   );
 }
+
+import { CircleAlert } from "lucide-react";
+export function RateNotice({ label }) {
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={<button type="button" aria-label={label} className="sl-rate" />}
+    >
+      <CircleAlert size={15} />
+    </SharedTooltipTrigger>
+  );
+}

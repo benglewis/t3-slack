@@ -187,3 +187,11 @@ export function markdown(p: Part): string {
   }
   return value;
 }
+
+export function slackTarget(url: string) {
+  const match =
+    /^https:\/\/[\w-]+\.slack\.com\/archives\/([CDG][A-Z0-9]+)\/p(\d{10})(\d{6})(?:[?#].*)?$/i.exec(
+      url,
+    );
+  return match ? { channel: match[1], ts: match[2] + "." + match[3] } : null;
+}
