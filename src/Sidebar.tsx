@@ -29,6 +29,7 @@ import {
   mentions,
   visibleUnread,
   groupPosts,
+  destinations,
   interleave,
   filters,
   inPane,
@@ -70,6 +71,23 @@ const defaults: Preferences = {
   regular: { visible: true, filter: "all" },
   settled: { visible: true, filter: "all" },
 };
+function roomId(channel: string) {
+  return channel + ":" + channel;
+}
+function roomTitle(channel: Channel) {
+  return channel.direct ? channel.name : "#" + channel.name;
+}
+function emptyConversation(channel: Channel): ReturnType<typeof rows>[number] {
+  return {
+    id: roomId(channel.id),
+    channel,
+    title: roomTitle(channel),
+    messages: [],
+    threadRoot: undefined,
+    preview: "",
+    latest: "0",
+  };
+}
 function rows(data: Snapshot, pending: Outgoing[]) {
   return data.channels
     .flatMap((channel) => {
@@ -80,7 +98,7 @@ function rows(data: Snapshot, pending: Outgoing[]) {
       return Array.from(groups, ([key, messages]) => {
         messages.sort((a, b) => a.ts.localeCompare(b.ts));
         const last = messages[messages.length - 1];
-        const title = channel.direct ? channel.name : "#" + channel.name;
+        const title = roomTitle(channel);
         const preview = displayNames(
           (key === channel.id ? last : messages[0]).text || "Attachment",
           data.users,
@@ -321,6 +339,7 @@ function useInbox() {
   type Settings = {
     prefs: Preferences;
     ids: string[];
+    externalThreads?: boolean;
     timestampLinks?: boolean;
     mutedIds?: string[];
   };
@@ -328,6 +347,7 @@ function useInbox() {
   const {
     prefs,
     ids,
+    externalThreads = false,
     timestampLinks = true,
     mutedIds = [],
   } = useMemo<Settings>(
@@ -335,11 +355,18 @@ function useInbox() {
       saved[key] ?? JSON.parse(localStorage.getItem(key) || "null") ?? { prefs: defaults, ids: [] },
     [saved, key],
   );
-  function persist(prefs: Preferences, ids: string[], muted = mutedIds, links = timestampLinks) {
+  function persist(
+    prefs: Preferences,
+    ids: string[],
+    muted = mutedIds,
+    links = timestampLinks,
+    external = externalThreads,
+  ) {
     const next = {
       prefs,
       ids,
       mutedIds: muted,
+      externalThreads: external,
       timestampLinks: links,
     };
     localStorage.setItem(key, JSON.stringify(next));
@@ -456,6 +483,9 @@ function useInbox() {
     prefs,
     vips,
     timestampLinks,
+    externalThreads,
+    setExternalThreads: (enabled: boolean) =>
+      persist(prefs, ids, mutedIds, timestampLinks, enabled),
     setTimestampLinks: (enabled: boolean) => persist(prefs, ids, mutedIds, enabled),
     isSettled,
     reopen: (row: Row) => changeSettlement(row, false),
@@ -493,10 +523,12 @@ function useInbox() {
   };
 }
 const Context = createContext<ReturnType<typeof useInbox> | null>(null);
-export function useSlackTimestampLinks() {
+export function useSlackLinkSettings() {
   const state = useContext(Context);
   return {
     connected: !!state?.snapshot,
+    external: state?.externalThreads ?? false,
+    setExternal: state?.setExternalThreads,
     enabled: state?.timestampLinks ?? true,
     setEnabled: state?.setTimestampLinks,
   };
@@ -508,11 +540,13 @@ export function SlackProvider({ children }: { children: ReactNode }) {
 export function SlackContent({ children }: { children: ReactNode }) {
   const state = useContext(Context)!;
   const { selected, select, snapshot, all, reads } = state;
-  const row =
+  const loaded =
     (state.match?.ts && selected
       ? findMessageRow(all, selected.split(":")[0], state.match.ts)
       : undefined) ?? all.find((r) => r.id === selected);
-  useSlackSettle(!!row, () => {
+  const room = !loaded && selected && snapshot?.channels.find((c) => roomId(c.id) === selected);
+  const row = loaded ?? (room ? emptyConversation(room) : undefined);
+  useSlackSettle(!!loaded, () => {
     if (row) state.settle(row);
   });
   if (!row || !snapshot) return children;
@@ -521,20 +555,21 @@ export function SlackContent({ children }: { children: ReactNode }) {
       <Messages
         header={(author) => (
           <header data-chat-header className="sl-topbar">
-            <Action label="Back" onClick={() => select("")} />
             {row.channel.user ? (
               author(row.channel.user, row.title, 24)
             ) : (
               <span className="sl-header-title">{row.title}</span>
             )}
-            <Action
-              label={
-                state.isSettled(row) && !state.reminders.saved[row.id]
-                  ? "Un-settle thread"
-                  : "Settle thread"
-              }
-              onClick={() => state.settle(row)}
-            />
+            {loaded && (
+              <Action
+                label={
+                  state.isSettled(row) && !state.reminders.saved[row.id]
+                    ? "Un-settle thread"
+                    : "Settle thread"
+                }
+                onClick={() => state.settle(row)}
+              />
+            )}{" "}
             <Action
               label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
               aria-pressed={state.muted.has(row.channel.id)}
@@ -561,6 +596,21 @@ export function SlackContent({ children }: { children: ReactNode }) {
         channel={row.channel}
         messages={row.messages}
         timestampLinks={state.timestampLinks}
+        externalThreads={state.externalThreads}
+        openThread={async (ref) => {
+          const room = snapshot.channels.find((c) => c.id === ref.channel);
+          if (!room) throw Error("unknown_channel");
+          const target = findMessageRow(all, room.id, ref.ts);
+          const root = target?.threadRoot ?? ref.root ?? ref.ts;
+          await openHit(
+            room,
+            target?.id ?? room.id + ":" + root,
+            { ...ref, root },
+            state.api,
+            state.refresh,
+            select,
+          );
+        }}
         drafts={state.drafts}
         saved={snapshot.drafts}
         draftError={state.outbox.draftError}
@@ -1021,14 +1071,25 @@ function searchRows(
 ) {
   const term = query.trim().toLowerCase();
   const hits = new Map<string, Hit>();
+  if (term)
+    for (const room of destinations(snapshot.channels, term)) {
+      hits.set(roomId(room.id), {
+        channel: room.id,
+        ts: "",
+        root: "",
+        text: room.direct ? "Direct message" : "Channel",
+      });
+    }
+  const names = new Set(hits.keys());
   for (const row of all) {
+    if (names.has(row.id)) continue;
     const msg =
       row.messages.findLast(
         (m) =>
           displayNames(m.text ?? "", snapshot.users)
             .toLowerCase()
             .includes(term) || snapshot.users[m.user ?? ""]?.toLowerCase().includes(term),
-      ) ?? (row.title.toLowerCase().includes(term) ? row.messages.at(-1) : undefined);
+      ) ?? (names.has(roomId(row.channel.id)) ? row.messages[0] : undefined);
     if (msg)
       hits.set(row.id, {
         channel: row.channel.id,
@@ -1050,13 +1111,23 @@ type Inbox = ReturnType<typeof useInbox>;
 async function openHit(
   room: Channel,
   id: string,
-  hit: Hit,
+  hit: Pick<Hit, "root" | "ts">,
   api: Inbox["api"],
   refresh: Inbox["refresh"],
   select: Inbox["select"],
 ) {
+  if (!hit.ts) {
+    select(id);
+    return;
+  }
   const root = room.messages.find((m) => m.ts === hit.root);
-  if (!room.messages.some((m) => m.ts === hit.ts) || root?.reply_count) {
+  if (
+    !root ||
+    !room.messages.some((m) => m.ts === hit.ts) ||
+    (root.reply_count &&
+      room.messages.filter((m) => m.thread_ts === root.ts && m.ts !== root.ts).length <
+        root.reply_count)
+  ) {
     await api("openResult", { channel: room.id, root: hit.root });
     refresh();
   }
@@ -1095,7 +1166,7 @@ export function useSlackPalette(query: string): PaletteResult[] {
       const room = matches.channels.get(hit.channel)!;
       return {
         id,
-        title: (room.direct ? "" : "#") + room.name,
+        title: roomTitle(room),
         description: displayNames(hit.text, snapshot.users),
         run: () => openHit(room, id, hit, api, refresh, select),
       };

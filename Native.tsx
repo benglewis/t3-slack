@@ -5,7 +5,6 @@ import {
   RotateCw,
   Bell,
   BellOff,
-  ArrowLeft,
   ArrowUp,
   AtSign,
   Bold,
@@ -42,7 +41,6 @@ export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowPa
 const icons = {
   "Mute in T3": Bell,
   "Unmute in T3": BellOff,
-  Back: ArrowLeft,
   "Load older messages": HistoryIcon,
   Send: ArrowUp,
   "Retry send": RotateCw,

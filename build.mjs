@@ -97,7 +97,7 @@ await build({
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function useSlackTimestampLinks():{connected:boolean;enabled:boolean;setEnabled:((enabled:boolean)=>void)|undefined}; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
+  'import type {ReactNode} from "react"; export function useSlackLinkSettings():{external:boolean;setExternal:((enabled:boolean)=>void)|undefined;connected:boolean;enabled:boolean;setEnabled:((enabled:boolean)=>void)|undefined}; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
 );
 writeFileSync(file, sidebar);
 writeFileSync(
@@ -187,35 +187,58 @@ function FileMentionNodeView({ node }: NodeViewProps) {`,
 
 const search = resolve(dir, "settings/settingsSearch.ts");
 code = readFileSync(search, "utf8");
-if (!code.includes('"slack-timestamp-links"')) {
+const linkSettings = [
+  {
+    id: "slack-timestamp-links",
+    title: "Slack timestamp links",
+    description: "Open messages in the Slack app when you click a timestamp.",
+    terms: "open Slack messages timestamp links desktop app",
+    value: "enabled",
+    setter: "setEnabled",
+  },
+  {
+    id: "slack-thread-links",
+    title: "Open Slack thread links in Slack",
+    description: "By default, Slack message links open in T3. Turn this on to open them in Slack.",
+    terms: "Slack message links threads permalinks forwarded desktop app",
+    value: "external",
+    setter: "setExternal",
+  },
+];
+for (const item of linkSettings) {
+  if (code.includes(`id: "${item.id}"`)) continue;
   const anchor = '    id: "time-format",';
   insert(
     anchor,
-    `    id: "slack-timestamp-links",
-    title: msg("Slack timestamp links"),
+    `    id: "${item.id}",
+    title: msg("${item.title}"),
     to: "/settings/general",
-    searchTerms: [msg("open Slack messages timestamp links desktop app")],
+    searchTerms: [msg("${item.terms}")],
   },
   {
 ${anchor}`,
   );
-  writeFileSync(search, code);
 }
+writeFileSync(search, code);
 const panels = resolve(dir, "settings/SettingsPanels.tsx");
-code = readFileSync(panels, "utf8");
-if (!code.includes("useSlackTimestampLinks(")) {
+code = readFileSync(panels, "utf8").replaceAll("useSlackTimestampLinks", "useSlackLinkSettings");
+if (!code.includes("useSlackLinkSettings(")) {
   const general = "export function GeneralSettingsPanel() {";
-  insert(general, general + "\n  const slackLinks=useSlackTimestampLinks();");
+  insert(general, general + "\n  const slackLinks=useSlackLinkSettings();");
+  code = 'import {useSlackLinkSettings} from "../SlackInbox.js";\n' + code;
+}
+for (const item of linkSettings) {
+  if (code.includes(`setting("${item.id}")`)) continue;
   const time = '        <SettingsRow\n          {...setting("time-format")}';
   insert(
     time,
     `        <SettingsRow
-          {...setting("slack-timestamp-links")}
+          {...setting("${item.id}")}
           devicePreference
-          description={slackLinks.connected ? "Open messages in the Slack app when you click a timestamp." : "Connect Slack to configure timestamp links."}
-          control={<Switch aria-label="Slack timestamp links" disabled={!slackLinks.connected} checked={slackLinks.enabled} onCheckedChange={slackLinks.setEnabled} />}
+          description={slackLinks.connected ? "${item.description}" : "Connect Slack to configure links."}
+          control={<Switch aria-label="${item.title}" disabled={!slackLinks.connected} checked={slackLinks.${item.value}} onCheckedChange={slackLinks.${item.setter}} />}
         />
 ${time}`,
   );
-  writeFileSync(panels, 'import {useSlackTimestampLinks} from "../SlackInbox.js";\n' + code);
 }
+writeFileSync(panels, code);

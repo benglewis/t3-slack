@@ -104,15 +104,17 @@ export type Destination = { id: string; name: string; direct: boolean };
 export function destinations(rooms: Destination[], query: string) {
   const input = query.trim().toLowerCase();
   const terms = input.replace(/^[@#]/, "").trim().split(/\s+/);
-  const prefix: Destination[] = [],
+  const exact: Destination[] = [],
+    prefix: Destination[] = [],
     others: Destination[] = [];
   for (const room of rooms) {
     if ((input.startsWith("#") && room.direct) || (input.startsWith("@") && !room.direct)) continue;
     const name = room.name.toLowerCase();
-    if (terms.every((t) => name.includes(t) || room.id.toLowerCase() === t))
+    if (name === terms.join(" ")) exact.push(room);
+    else if (terms.every((t) => name.includes(t) || room.id.toLowerCase() === t))
       (name.startsWith(terms[0]) ? prefix : others).push(room);
   }
-  return prefix.concat(others);
+  return exact.concat(prefix, others);
 }
 
 import type { Part } from "./format";

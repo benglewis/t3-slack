@@ -135,7 +135,7 @@ test("recent emoji promote repeats and keep a bounded list", () => {
 });
 
 import { destinations } from "./src/inbox.ts";
-test("forward search ranks prefixes and narrows channels and group DMs", () => {
+test("conversation names rank exact matches before prefixes and group participants", () => {
   const rooms = [
     { id: "D1", name: "Sam, Alex", direct: true },
     { id: "C1", name: "alex-team", direct: false },
@@ -144,6 +144,13 @@ test("forward search ranks prefixes and narrows channels and group DMs", () => {
   assert.deepEqual(destinations(rooms, "#AL"), [rooms[1]]);
   assert.deepEqual(destinations(rooms, "@alex sam"), [rooms[0]]);
   assert.deepEqual(destinations(rooms, "missing"), []);
+  const dm = { id: "D2", name: "Alex", direct: true };
+  const channel = { id: "C2", name: "alex", direct: false };
+  const all = [...rooms, dm, channel];
+  assert.deepEqual(destinations(all, "Alex"), [dm, channel, rooms[1], rooms[0]]);
+  assert.deepEqual(destinations(all, "@ALEX"), [dm, rooms[0]]);
+  assert.deepEqual(destinations(all, "#alex"), [channel, rooms[1]]);
+  assert.deepEqual(destinations(all, "alex team"), [rooms[1]]);
 });
 
 import { mentions, visibleUnread } from "./src/inbox.ts";

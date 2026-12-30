@@ -193,5 +193,11 @@ export function slackTarget(url: string) {
     /^https:\/\/[\w-]+\.slack\.com\/archives\/([CDG][A-Z0-9]+)\/p(\d{10})(\d{6})(?:[?#].*)?$/i.exec(
       url,
     );
-  return match ? { channel: match[1], ts: match[2] + "." + match[3] } : null;
+  if (!match) return null;
+  const root = new URL(url.replaceAll("&amp;", "&")).searchParams.get("thread_ts");
+  return {
+    channel: match[1],
+    ts: match[2] + "." + match[3],
+    ...(root && /^\d+\.\d{6}$/.test(root) ? { root } : {}),
+  };
 }

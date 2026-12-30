@@ -48,6 +48,8 @@ import { recentEmoji } from "./inbox";
 interface Props {
   header: (author: (id: string, name: string, size: number) => ReactNode) => ReactNode;
   timestampLinks: boolean;
+  externalThreads: boolean;
+  openThread: (ref: NonNullable<ReturnType<typeof slackTarget>>) => Promise<void>;
   drafts: DraftStore;
   saved?: Record<string, string>;
   draftError: boolean;
@@ -307,13 +309,33 @@ export default function Messages(p: Props) {
     return glyph ?? ":" + name + ":";
   }
 
+  const [failedLink, setFailedLink] = useState("");
   function messageLink(url: string, label?: string) {
     const ref = slackTarget(url);
     if (!ref) return link(url, label);
     const room = p.channels.find((c) => c.id === ref.channel);
 
     const location = room ? (room.direct ? room.name : "#" + room.name) : "Slack";
-    return link(url, label && label !== url ? label : "View message in " + location);
+    const text = label && label !== url ? label : "View message in " + location;
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          setFailedLink("");
+          if (p.externalThreads) {
+            void call("openMessage", { channel: ref.channel, ts: ref.ts }).catch(() =>
+              window.open(url, "_blank", "noopener,noreferrer"),
+            );
+          } else void p.openThread(ref).catch(() => setFailedLink(url));
+        }}
+      >
+        {text}
+      </a>
+    );
   }
   function timestamp(room: string, ts: string) {
     const stamp = <SlackTimestamp createdAt={new Date(Number(ts) * 1000).toISOString()} />;
@@ -366,7 +388,7 @@ export default function Messages(p: Props) {
         id,
         <blockquote className="sl-forward-card" key={id}>
           <Avatar name={author} url={p.avatars?.[source.user ?? ""]} /> <strong>{author}</strong> ·{" "}
-          {link(url, (room.direct ? "" : "#") + room.name)}
+          {messageLink(url, (room.direct ? "" : "#") + room.name)}
           <div>{fallback(source.text || source.files?.[0]?.name || "Attachment")}</div>
           {timestamp(room.id, source.ts)}
         </blockquote>,
@@ -888,6 +910,12 @@ export default function Messages(p: Props) {
           >
             {(saveFailed || p.draftError) && (
               <div role="alert">Couldn’t sync draft with the companion.</div>
+            )}
+            {failedLink && (
+              <div role="alert">
+                Couldn’t open this message here. {link(failedLink, "Open in Slack")}{" "}
+                <Action label="Cancel" onClick={() => setFailedLink("")} />
+              </div>
             )}
             {error && <div role="alert">{error}</div>}
             {(edit || thread) && (

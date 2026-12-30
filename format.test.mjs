@@ -45,10 +45,21 @@ test("Slack forward links resolve the linked reply rather than its parent", () =
     slackTarget(
       "https://team.slack.com/archives/C123/p1700000000123456?thread_ts=1699999999.000001",
     ),
-    { channel: "C123", ts: "1700000000.123456" },
+    { channel: "C123", ts: "1700000000.123456", root: "1699999999.000001" },
   );
   assert.equal(
     slackTarget("https://team.slack.com.example.com/archives/C123/p1700000000123456"),
     null,
   );
+});
+
+test("Slack links distinguish standalone messages from replies and ignore invalid roots", () => {
+  const url = "https://team.slack.com/archives/D234/p1700000000123456";
+  const target = { channel: "D234", ts: "1700000000.123456" };
+  assert.deepEqual(slackTarget(url), target);
+  assert.deepEqual(slackTarget(url + "?thread_ts=bad"), target);
+  assert.deepEqual(slackTarget(url + "?cid=D234&amp;thread_ts=1699999999.000001"), {
+    ...target,
+    root: "1699999999.000001",
+  });
 });
