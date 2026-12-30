@@ -81,13 +81,12 @@ export function partitionReminders(saved: Record<string, Reminder>, now: number)
 
 export function groupPosts<
   T extends { ts: string; thread_ts?: string; reply_count?: number; latest_reply?: string },
->(channel: string, direct: boolean, messages: T[]) {
-  const threads = new Set<string>();
-  if (!direct)
-    for (const m of messages) {
-      if (m.thread_ts && m.thread_ts !== m.ts) threads.add(m.thread_ts);
-      if (m.reply_count || m.latest_reply) threads.add(m.ts);
-    }
+>(channel: string, messages: T[], pendingRoots: readonly string[] = []) {
+  const threads = new Set(pendingRoots);
+  for (const m of messages) {
+    if (m.thread_ts && m.thread_ts !== m.ts) threads.add(m.thread_ts);
+    if (m.reply_count || m.latest_reply) threads.add(m.ts);
+  }
   const groups = new Map<string, T[]>();
   for (const m of new Map(messages.map((m) => [m.ts, m])).values()) {
     const root = m.thread_ts || m.ts;

@@ -70,10 +70,13 @@ const defaults: Preferences = {
   regular: { visible: true, filter: "all" },
   settled: { visible: true, filter: "all" },
 };
-function rows(data: Snapshot) {
+function rows(data: Snapshot, pending: Outgoing[]) {
   return data.channels
     .flatMap((channel) => {
-      const groups = groupPosts(channel.id, channel.direct, channel.messages);
+      const roots = pending.flatMap((item) =>
+        item.channel === channel.id && item.thread_ts ? [item.thread_ts] : [],
+      );
+      const groups = groupPosts(channel.id, channel.messages, roots);
       return Array.from(groups, ([key, messages]) => {
         messages.sort((a, b) => a.ts.localeCompare(b.ts));
         const last = messages[messages.length - 1];
@@ -309,7 +312,10 @@ function useInbox() {
   const drafts = useMemo(() => draftStore(api), [api]);
   const outbox = useOutbox(snapshot, api, refresh, drafts);
   const reads = useReads(snapshot, api);
-  const all = useMemo(() => (snapshot ? rows(snapshot) : []), [snapshot]);
+  const all = useMemo(
+    () => (snapshot ? rows(snapshot, outbox.pending) : []),
+    [snapshot, outbox.pending],
+  );
   const key = "slack.sidebar:" + snapshot?.team + ":" + snapshot?.viewer;
   const reminders = useSnoozes(key);
   type Settings = {
@@ -558,7 +564,12 @@ export function SlackContent({ children }: { children: ReactNode }) {
         drafts={state.drafts}
         saved={snapshot.drafts}
         draftError={state.outbox.draftError}
-        post={state.outbox.post}
+        post={(item) => {
+          const sending = state.outbox.post(item);
+          if (item.thread_ts && !row.threadRoot)
+            select(row.channel.id + ":" + item.thread_ts, item.thread_ts);
+          return sending;
+        }}
         dismiss={state.outbox.dismiss}
         pending={state.outbox.pending.filter(
           (item) =>
@@ -979,7 +990,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                 }
                 replyCount={
                   row.threadRoot
-                    ? (row.messages[0].reply_count ?? row.messages.length - 1)
+                    ? Math.max(row.messages[0].reply_count ?? 0, row.messages.length - 1)
                     : undefined
                 }
                 open={() => {
@@ -1030,9 +1041,7 @@ function searchRows(
   for (const hit of remote) {
     const room = channels.get(hit.channel);
     if (!room) continue;
-    const key =
-      findMessageRow(all, room.id, hit.ts)?.id ??
-      room.id + ":" + (room.direct ? room.id : hit.root);
+    const key = findMessageRow(all, room.id, hit.ts)?.id ?? room.id + ":" + hit.root;
     if (!hits.has(key)) hits.set(key, hit);
   }
   return { hits, channels };

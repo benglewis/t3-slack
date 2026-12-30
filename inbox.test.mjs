@@ -88,7 +88,7 @@ test("workspace mentions match at the caret without matching email or existing S
 });
 
 import { groupPosts, recentEmoji } from "./src/inbox.ts";
-test("standalone channel posts share a timeline and each discussion has one row", () => {
+test("DMs, group DMs and channels isolate each discussion and group standalone posts", () => {
   const posts = [
     { ts: "1" },
     { ts: "2" },
@@ -97,17 +97,31 @@ test("standalone channel posts share a timeline and each discussion has one row"
     { ts: "5" },
     { ts: "3", thread_ts: "1" },
   ];
-  const groups = groupPosts("C", false, posts);
-  assert.deepEqual([...groups.keys()], ["1", "C", "4"]);
-  assert.deepEqual(
-    groups.get("C").map((m) => m.ts),
-    ["2", "5"],
-  );
-  assert.deepEqual(
-    groups.get("1").map((m) => m.ts),
-    ["1", "3"],
-  );
-  assert.equal(groupPosts("D", true, posts).size, 1);
+  for (const room of ["C", "D", "G"]) {
+    const groups = groupPosts(room, posts);
+    assert.deepEqual([...groups.keys()], ["1", room, "4"]);
+    assert.deepEqual(
+      groups.get(room).map((m) => m.ts),
+      ["2", "5"],
+    );
+    assert.deepEqual(
+      groups.get("1").map((m) => m.ts),
+      ["1", "3"],
+    );
+    assert.deepEqual(
+      groups.get("4").map((m) => m.ts),
+      ["4"],
+    );
+    const sending = groupPosts(room, posts, ["2"]);
+    assert.deepEqual(
+      sending.get(room).map((m) => m.ts),
+      ["5"],
+    );
+    assert.deepEqual(
+      sending.get("2").map((m) => m.ts),
+      ["2"],
+    );
+  }
 });
 test("recent emoji promote repeats and keep a bounded list", () => {
   assert.deepEqual(recentEmoji(["wave", "custom"], "custom"), ["custom", "wave"]);

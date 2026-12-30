@@ -35,12 +35,12 @@ export function readPlan(snapshot: Snapshot | null, marks: Marks) {
   const unread = new Map<string, Set<string>>();
   const advance = new Map<string, string>();
   for (const channel of snapshot?.channels ?? []) {
-    const { id, last_read, direct } = channel;
+    const { id, last_read } = channel;
     const messages = [...channel.messages].sort((a, b) =>
       after(a.ts, b.ts) ? 1 : a.ts === b.ts ? 0 : -1,
     );
     const pending = new Set<string>();
-    const group = (message: Message) => (direct ? id : (message.thread_ts ?? message.ts));
+    const group = (message: Message) => message.thread_ts ?? message.ts;
     const known = Number(last_read) > 0;
     const unseen = new Set<string>();
     const candidates = messages.filter(

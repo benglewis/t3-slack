@@ -20,7 +20,8 @@ test("a reply keeps the chain unread, blocking cursor movement across an unseen 
   assert.equal(plan({ 10: "seen", 12: "seen" }).advance.get("C"), "10");
   assert.equal(plan({ 10: "seen", 11: "seen", 12: "seen" }).advance.get("C"), "11");
 });
-test("DM chains settle together and partial history never advances Slack", () => {
+test("DM discussions advance only through complete, gap-free history", () => {
+  assert.equal(plan({ 10: "seen", 12: "seen" }, { direct: true }).advance.get("C"), "10");
   assert.equal(plan({ 10: "seen", 11: "seen" }, { direct: true }).unread.get("C").size, 1);
   assert.equal(plan({ 10: "seen", 11: "seen", 12: "seen" }, { complete: false }).advance.size, 0);
 });

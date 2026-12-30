@@ -182,7 +182,11 @@ export default function Messages(p: Props) {
   function restore(root?: string) {
     const key = keyFor(root);
     const bindings: Parameters<typeof encodeMentions>[1] = [];
-    const text = displayNames(p.drafts.read(key, p.saved?.[key] ?? ""), p.users, bindings);
+    const saved = p.drafts.read(key, p.saved?.[key] ?? "");
+    const sending = p.pending.some(
+      (item) => item.thread_ts === (root ?? p.threadRoot) && item.text === saved.trim(),
+    );
+    const text = displayNames(sending ? "" : saved, p.users, bindings);
     return { text, bindings };
   }
   const [initial] = useState(() => restore());
