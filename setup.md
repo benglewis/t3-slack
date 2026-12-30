@@ -46,4 +46,10 @@ Paste the printed pairing code into the trusted frontend. Keep the terminal runn
 
 ## Sync behavior
 
-The companion listens on `127.0.0.1:47477` on the desktop machine. It keeps Slack data in memory and contacts Slack over HTTPS. The first sync pages through joined channels, DMs, group DMs and available history, including replies. Large workspaces may need substantial time and RAM. Slack rate limits can delay updates. Conversation membership, users and custom emoji refresh every five minutes while polling. A new history scan begins at least 30 seconds after the last one finishes. Unchanged reply counts and latest timestamps reuse cached replies, so external edits and reactions to older replies can require a companion restart. Failed or incomplete histories block read advancement. Manual unread marks stay in the frontend.
+The companion listens on `127.0.0.1:47477` and keeps loaded messages in memory until restart. **Checking conversations** shows progress through joined channels, DMs and group DMs. Known unread activity gets priority, followed by direct conversations. The first pass requests up to 15 recent posts per conversation. **Loading unread history** fills gaps back to Slack’s read cursor. Large unread backlogs can still take time. The sidebar displays Slack’s retry time when rate limited.
+
+For older messages, expand **Settled**, choose a conversation under **Older history…** and click the history icon. Each click requests up to 50 older posts. Reset the picker to **Older history…** to show all conversations again. DMs also have a history button in the thread header. Opening a read channel post fetches its replies as needed.
+
+Slack can omit new replies from the recent channel feed when their parent post is older. Load the parent and open it to check those replies. Cached replies with unchanged counts and timestamps can miss external edits or reactions until the companion restarts. Failed or incomplete unread ranges block cursor advancement. Manual unread marks stay in the frontend.
+
+The companion refreshes membership, users and custom emoji every five minutes while polling. A new recent scan starts at least 30 seconds after the previous scan finishes.

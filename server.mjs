@@ -16,7 +16,7 @@ const methods = new Set([
 
 export function slackClient(token, request = fetch) {
   const next = new Map();
-  return async (method, params = {}) => {
+  const client = async (method, params = {}) => {
     const write = methods.has(method) && method !== "chat.getPermalink";
     const url = new URL("https://slack.com/api/" + method);
     if (!write) url.search = new URLSearchParams(params).toString();
@@ -44,6 +44,8 @@ export function slackClient(token, request = fetch) {
     }
     throw Error("ratelimited");
   };
+  client.retryAt = () => Math.max(0, ...next.values());
+  return client;
 }
 
 async function pages(call, method, key, params = {}) {
@@ -62,58 +64,106 @@ async function pages(call, method, key, params = {}) {
   return values;
 }
 
-export async function history(call, channel, previous, force = false) {
-  const { channel: info } = await call("conversations.info", { channel });
-  const parents = await pages(call, "conversations.history", "messages", { channel });
-  const messages = new Map(parents.map((m) => [m.ts, m]));
+export async function history(call, channel, previous, force = false, mode = "recent") {
+  const older = mode === "older";
+  const info = older ? previous : (await call("conversations.info", { channel })).channel;
+  const last_read = info.last_read || "0";
+  const page = await call("conversations.history", {
+    channel,
+    limit: older ? 50 : 15,
+    ...(older ? { latest: previous.before } : {}),
+  });
+  if (!Array.isArray(page.messages)) throw Error("incomplete_page");
+  const parents = page.messages;
+  const more = Boolean(page.has_more || page.response_metadata?.next_cursor?.trim());
+  const edge = parents.at(-1)?.ts;
+  if (more && (!edge || (older && Number(edge) >= Number(previous.before))))
+    throw Error("incomplete_page");
+  const existing = new Set(
+    previous?.messages?.filter((m) => !m.thread_ts || m.ts === m.thread_ts).map((m) => m.ts),
+  );
+  const overlap = !older && more && parents.some((p) => existing.has(p.ts));
+  const before = overlap ? (previous.before ?? "") : more ? edge : "";
+  const messages = new Map();
+  for (const m of previous?.messages ?? []) {
+    const root = m.thread_ts || m.ts;
+    if (older || (more && Number(root) < Number(edge))) messages.set(m.ts, m);
+  }
   const cached = new Map();
   for (const m of previous?.messages ?? []) {
     if (!m.thread_ts || m.thread_ts === m.ts) continue;
     if (!cached.has(m.thread_ts)) cached.set(m.thread_ts, []);
     cached.get(m.thread_ts).push(m);
   }
-  let complete = Boolean(info.last_read);
+  let complete = Number(last_read) > 0 && (!before || Number(before) <= Number(last_read));
   for (const parent of parents) {
+    messages.set(parent.ts, parent);
     if (!parent.reply_count) continue;
     const old = cached.get(parent.ts);
+    if (
+      !old &&
+      !previous?.direct &&
+      (!Number(last_read) || Number(parent.latest_reply || parent.ts) <= Number(last_read))
+    )
+      continue;
     const replies =
       !force && old?.length === parent.reply_count && old.at(-1).ts === parent.latest_reply
         ? old
-        : (
-            await pages(call, "conversations.replies", "messages", { channel, ts: parent.ts })
-          ).filter((m) => m.ts !== parent.ts);
+        : await threadReplies(call, channel, parent.ts);
     if (replies.length !== parent.reply_count) complete = false;
     for (const reply of replies) messages.set(reply.ts, reply);
   }
+  const counts = new Map();
+  for (const m of messages.values()) {
+    if (m.thread_ts && m.ts !== m.thread_ts)
+      counts.set(m.thread_ts, (counts.get(m.thread_ts) || 0) + 1);
+  }
+  for (const m of messages.values()) {
+    if (
+      m.reply_count &&
+      Number(m.latest_reply || m.ts) > Number(last_read) &&
+      counts.get(m.ts) !== m.reply_count
+    )
+      complete = false;
+  }
   return {
-    last_read: info.last_read || "0",
+    before,
+    last_read,
     complete,
     messages: [...messages.values()]
-      .filter((m) => m.subtype !== "channel_join" && m.subtype !== "group_join")
+      .filter((m) => !["channel_join", "group_join"].includes(m.subtype))
       .sort((a, b) => Number(a.ts) - Number(b.ts)),
   };
+}
+
+async function threadReplies(call, channel, ts) {
+  return (await pages(call, "conversations.replies", "messages", { channel, ts })).filter(
+    (m) => m.ts !== ts,
+  );
 }
 
 export function companion(call) {
   let identity, directory, syncing;
   let updated = 0;
+  let progress;
   let revision = 0;
   let directoryRevision = 0;
   const channels = new Map();
   const errors = new Map();
   const pending = new Map();
 
-  function refresh(id, force = false) {
+  function refresh(id, force = false, mode = "recent") {
     if (pending.has(id)) {
-      if (force) return pending.get(id).then(() => refresh(id, true));
+      if (force || mode === "older") return pending.get(id).then(() => refresh(id, force, mode));
       return pending.get(id);
     }
     const row = channels.get(id);
-    if (!row) return;
-    const work = history(call, id, row, force)
+    if (!row || (mode === "older" && !row.before)) return;
+    const work = history(call, id, row, force, mode)
       .then((result) => {
         if (Number(row.last_read) > Number(result.last_read)) result.last_read = row.last_read;
         if (
+          row.before !== result.before ||
           row.last_read !== result.last_read ||
           row.complete !== result.complete ||
           row.messages.length !== result.messages.length ||
@@ -138,11 +188,28 @@ export function companion(call) {
   }
 
   async function sync() {
-    const ids = [...channels.keys()];
-    async function worker() {
-      while (ids.length) await refresh(ids.shift());
+    const priority = (row) => (row.unreadHint ? 2 : 0) + Number(row.direct);
+    const ordered = [...channels.values()].sort((a, b) => priority(b) - priority(a));
+    progress = { checked: 0, total: ordered.length, phase: "recent" };
+    for (const row of ordered) {
+      await refresh(row.id);
+      progress.checked++;
     }
-    await worker();
+    const gaps = ordered.filter(
+      (row) => Number(row.last_read) > 0 && Number(row.before) > Number(row.last_read),
+    );
+    progress = { checked: 0, total: gaps.length, phase: "unread" };
+    for (const row of gaps) {
+      while (
+        !errors.has(row.id) &&
+        channels.get(row.id) === row &&
+        Number(row.before) > Number(row.last_read)
+      ) {
+        await refresh(row.id, false, "older");
+      }
+      progress.checked++;
+    }
+    progress = undefined;
     updated = Date.now();
   }
 
@@ -175,6 +242,11 @@ export function companion(call) {
         last_read: "0",
       };
       row.name = users[room.user] || room.name || room.user || room.id;
+      row.unreadHint = Boolean(
+        room.unread_count_display ||
+        room.unread_count ||
+        row.messages.some((m) => Number(m.ts) > Number(row.last_read) && m.user !== auth.user_id),
+      );
       row.direct = Boolean(room.is_im || room.is_mpim);
       channels.set(room.id, row);
     }
@@ -204,9 +276,27 @@ export function companion(call) {
         delta,
         ...(delta ? {} : identity),
         channels: [...channels.values()].filter((row) => !delta || row.revision > since),
+        progress: progress && { ...progress, retryAt: call.retryAt?.() },
         loading: Boolean(syncing || pending.size),
         errors: [...errors.values()],
       };
+    }
+    if (method === "older" || method === "thread") {
+      const row = channels.get(params.channel);
+      if (!row) throw Error("unknown_channel");
+      if (method === "older") {
+        await refresh(row.id, false, "older");
+        if (errors.has(row.id)) throw Error("history_unavailable");
+      } else {
+        const parent = row.messages.find((m) => m.ts === params.ts);
+        if (!parent?.reply_count) throw Error("unknown_thread");
+        const replies = await threadReplies(call, row.id, parent.ts);
+        const merged = new Map(row.messages.map((m) => [m.ts, m]));
+        for (const reply of replies) merged.set(reply.ts, reply);
+        row.messages = [...merged.values()].sort((a, b) => Number(a.ts) - Number(b.ts));
+        row.revision = ++revision;
+      }
+      return { ok: true };
     }
     if (
       !methods.has(method) ||

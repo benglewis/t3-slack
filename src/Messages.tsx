@@ -17,6 +17,7 @@ export interface SlackMessage {
   text?: string;
   ts: string;
   thread_ts?: string;
+  reply_count?: number;
   blocks?: Part[];
   reactions?: { name: string; count: number; users: string[] }[];
   attachments?: {

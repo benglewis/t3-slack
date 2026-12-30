@@ -23,6 +23,7 @@ import {
   Strikethrough,
   X,
   ChevronsDown,
+  History as HistoryIcon,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -33,6 +34,7 @@ export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowPa
 
 const icons = {
   Back: ArrowLeft,
+  "Load older messages": HistoryIcon,
   Send: ArrowUp,
   Mention: AtSign,
   Bold,

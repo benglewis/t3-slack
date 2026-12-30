@@ -19,6 +19,7 @@ type Channel = {
   direct: boolean;
   last_read: string;
   complete: boolean;
+  before?: string;
   messages: SlackMessage[];
 };
 type Snapshot = {
@@ -28,6 +29,7 @@ type Snapshot = {
   users: Record<string, string>;
   emoji: Record<string, string>;
   loading?: boolean;
+  progress?: { phase: "recent" | "unread"; retryAt?: number; checked: number; total: number };
   errors?: string[];
 };
 const defaults: Preferences = {
@@ -85,9 +87,11 @@ function useInbox() {
       timer: ReturnType<typeof setTimeout>;
     let since: number | undefined;
     async function poll() {
+      let interval = 12000;
       try {
         const next = await api("snapshot", { since });
         if (active) {
+          if (next.loading) interval = 2000;
           since = next.revision;
           setData((previous) => {
             if (!previous || !next.delta) return next;
@@ -98,17 +102,24 @@ function useInbox() {
             if (
               channels === previous.channels &&
               previous.loading === next.loading &&
+              JSON.stringify(previous.progress) === JSON.stringify(next.progress) &&
               JSON.stringify(previous.errors) === JSON.stringify(next.errors)
             )
               return previous;
-            return { ...previous, channels, loading: next.loading, errors: next.errors };
+            return {
+              ...previous,
+              channels,
+              progress: next.progress,
+              loading: next.loading,
+              errors: next.errors,
+            };
           });
           setError("");
         }
       } catch (e) {
         if (active) setError(String(e));
       }
-      if (active) timer = setTimeout(poll, 12000);
+      if (active) timer = setTimeout(poll, interval);
     }
     void poll();
     return () => {
@@ -133,6 +144,20 @@ function useInbox() {
   function toggleVip(id: string) {
     persist(prefs, vips.has(id) ? ids.filter((x) => x !== id) : [...ids, id]);
   }
+  const [fetching, setFetching] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  async function loadHistory(channel: string, ts?: string) {
+    setFetching(channel);
+    setHistoryError("");
+    try {
+      await api(ts ? "thread" : "older", { channel, ts });
+      refresh();
+    } catch (e) {
+      setHistoryError(String(e));
+    } finally {
+      setFetching("");
+    }
+  }
   function connect(value: string) {
     select("");
     setData(null);
@@ -142,6 +167,9 @@ function useInbox() {
   }
   return {
     connect,
+    fetching,
+    loadHistory,
+    historyError,
     token,
     snapshot,
     error: error || reads.syncError || snapshot?.errors?.[0],
@@ -182,6 +210,15 @@ export function SlackContent({ children }: { children: ReactNode }) {
       <header data-chat-header className="sl-topbar">
         <Action label="Back" onClick={() => select("")} />
         <strong>{row.title}</strong>
+        {row.channel.direct && row.channel.before && (
+          <Action
+            label="Load older messages"
+            disabled={!!state.fetching}
+            onClick={() => void state.loadHistory(row.channel.id)}
+          />
+        )}
+        {state.fetching === row.channel.id && <span>Loading history…</span>}
+        {state.historyError && <span role="alert">{state.historyError}</span>}
       </header>
       <Messages
         key={row.id}
@@ -203,8 +240,23 @@ export function SlackContent({ children }: { children: ReactNode }) {
   );
 }
 export function SlackPane({ pane }: { pane: Pane }) {
-  const { connect, token, snapshot, error, reads, all, prefs, vips, update, select, selected } =
-    useContext(Context)!;
+  const [older, setOlder] = useState("");
+  const {
+    connect,
+    token,
+    snapshot,
+    error,
+    reads,
+    all,
+    prefs,
+    vips,
+    update,
+    select,
+    selected,
+    fetching,
+    loadHistory,
+    historyError,
+  } = useContext(Context)!;
   const [limit, more] = useState(12);
   const regular = pane === "regular";
   if (!snapshot)
@@ -233,21 +285,23 @@ export function SlackPane({ pane }: { pane: Pane }) {
       </div>
     ) : null;
   const setting = prefs[pane];
-  const items = all.filter((row) =>
-    inPane(
-      {
-        direct: row.channel.direct,
-        messages: row.messages.map((m) => ({
-          author: m.user || "",
-          mentions: Array.from((m.text || "").matchAll(/<@(\w+)(?:\|[^>]*)?>/g), (x) => x[1]),
-          unread: reads.unread(row.channel.id, m.ts),
-        })),
-      },
-      pane,
-      prefs,
-      snapshot.viewer,
-      vips,
-    ),
+  const items = all.filter(
+    (row) =>
+      (regular || !older || row.channel.id === older) &&
+      inPane(
+        {
+          direct: row.channel.direct,
+          messages: row.messages.map((m) => ({
+            author: m.user || "",
+            mentions: Array.from((m.text || "").matchAll(/<@(\w+)(?:\|[^>]*)?>/g), (x) => x[1]),
+            unread: reads.unread(row.channel.id, m.ts),
+          })),
+        },
+        pane,
+        prefs,
+        snapshot.viewer,
+        vips,
+      ),
   );
   return (
     <section className="slack-pane" aria-label={regular ? "Unread Slack" : "Settled Slack"}>
@@ -272,13 +326,62 @@ export function SlackPane({ pane }: { pane: Pane }) {
         {regular && <Action label="Disconnect Slack" onClick={() => connect("")} />}
       </div>
       {regular && error && <p role="alert">{error}</p>}
-      {regular && snapshot.loading && <p>Syncing Slack…</p>}
+      {regular && snapshot.loading && (
+        <p role="status">
+          {snapshot.progress
+            ? (snapshot.progress.phase === "recent"
+                ? "Checking conversations"
+                : "Loading unread history") +
+              " · " +
+              snapshot.progress.checked +
+              " / " +
+              snapshot.progress.total
+            : "Refreshing Slack…"}
+        </p>
+      )}
+      {!regular && setting.visible && (older || snapshot.channels.some((c) => c.before)) && (
+        <div className="slack-controls">
+          <select
+            aria-label="Older Slack history"
+            value={older}
+            onChange={(e) => setOlder(e.target.value)}
+          >
+            <option value="">Older history…</option>
+            {snapshot.channels
+              .filter((c) => c.before || c.id === older)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.direct ? c.name : "#" + c.name}
+                </option>
+              ))}
+          </select>
+          <Action
+            label="Load older messages"
+            disabled={!!fetching || !snapshot.channels.some((c) => c.id === older && c.before)}
+            onClick={() => {
+              more(limit + 50);
+              void loadHistory(older);
+            }}
+          />
+        </div>
+      )}
+      {!regular && historyError && <p role="alert">{historyError}</p>}
+      {regular && snapshot.progress?.retryAt && snapshot.progress.retryAt > Date.now() ? (
+        <p>
+          Slack rate limit · retry at {new Date(snapshot.progress.retryAt).toLocaleTimeString()}
+        </p>
+      ) : null}
       {items.slice(0, limit).map((row) => (
         <button
           className="slack-row"
           aria-current={selected === row.id}
           key={row.id}
-          onClick={() => select(row.id)}
+          onClick={() => {
+            select(row.id);
+            const root = row.messages[0];
+            if (!row.channel.direct && (root.reply_count ?? 0) > row.messages.length - 1)
+              void loadHistory(row.channel.id, root.ts);
+          }}
         >
           <span>
             {regular && <i />}
@@ -292,9 +395,10 @@ export function SlackPane({ pane }: { pane: Pane }) {
                 ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
               : row.preview}
           </small>
-          {!row.channel.direct && row.messages.length > 1 && (
+          {!row.channel.direct && (row.messages.length > 1 || !!row.messages[0].reply_count) && (
             <small>
-              ↳ {row.messages.length - 1} {row.messages.length === 2 ? "reply" : "replies"}
+              ↳ {row.messages[0].reply_count ?? row.messages.length - 1}{" "}
+              {(row.messages[0].reply_count ?? row.messages.length - 1) === 1 ? "reply" : "replies"}
             </small>
           )}
         </button>

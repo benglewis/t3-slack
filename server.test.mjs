@@ -6,10 +6,10 @@ test("pages history and nested replies, deduplicates broadcasts and reuses uncha
   const parent = { ts: "1", reply_count: 2, latest_reply: "3" };
   const second = { ts: "3", thread_ts: "1" };
   let requests = 0;
-  async function call(method, { cursor }) {
+  async function call(method, { cursor, latest }) {
     if (method === "conversations.info") return { channel: { last_read: "1" } };
     if (method === "conversations.history")
-      return cursor
+      return latest
         ? { messages: [parent] }
         : { messages: [second], response_metadata: { next_cursor: "more" } };
     requests++;
@@ -20,13 +20,17 @@ test("pages history and nested replies, deduplicates broadcasts and reuses uncha
           response_metadata: { next_cursor: "next" },
         };
   }
-  const row = await history(call, "C");
+  const first = await history(call, "C");
+  assert.equal(first.complete, false);
+  const row = await history(call, "C", first, false, "older");
   assert.equal(row.complete, true);
   assert.deepEqual(
     row.messages.map((m) => m.ts),
     ["1", "2", "3"],
   );
-  assert.deepEqual(await history(call, "C", row), row);
+  const recent = async (method, params) =>
+    method === "conversations.history" ? { messages: [second, parent] } : call(method, params);
+  assert.deepEqual(await history(recent, "C", row), row);
   assert.equal(requests, 2);
 });
 
@@ -160,4 +164,58 @@ test("join notices disappear while replies and human messages survive", async ()
     ["4", "5"],
   );
   assert.equal(result.complete, true);
+});
+
+test("recent pass prioritizes unread channels, then DMs, deferring read pages and replies", async () => {
+  const requests = [];
+  const dispatch = companion(async (method, p) => {
+    switch (method) {
+      case "auth.test":
+        return { user_id: "U", team_id: "T" };
+      case "users.list":
+        return { members: [] };
+      case "emoji.list":
+        return { emoji: {} };
+      case "users.conversations":
+        return { channels: [{ id: "C" }, { id: "D", is_im: true }, { id: "A", unread_count: 2 }] };
+      case "conversations.info":
+        return { channel: { last_read: "5" } };
+      case "conversations.history":
+        requests.push([p.channel, p.limit, p.latest]);
+        if (p.latest) return { messages: [{ ts: "3" }] };
+        return {
+          messages: [
+            p.channel === "A" ? { ts: "8" } : { ts: "4", reply_count: 1, latest_reply: "5" },
+          ],
+          has_more: true,
+        };
+      case "conversations.replies":
+        requests.push(["thread", p.channel]);
+        return { messages: [{ ts: "5", thread_ts: "4" }] };
+      default:
+        assert.fail(method);
+    }
+  });
+  const start = await dispatch("snapshot");
+  assert.equal(start.progress.total, 3);
+  await new Promise((resolve) => setImmediate(resolve));
+  const done = await dispatch("snapshot");
+  assert.equal(done.loading, false);
+  assert.deepEqual(requests, [
+    ["A", 15, undefined],
+    ["D", 15, undefined],
+    ["thread", "D"],
+    ["C", 15, undefined],
+    ["A", 50, "8"],
+  ]);
+  await dispatch("thread", { channel: "C", ts: "4" });
+  await dispatch("older", { channel: "C" });
+  assert.deepEqual(requests.slice(-2), [
+    ["thread", "C"],
+    ["C", 50, "4"],
+  ]);
+  assert.deepEqual(
+    (await dispatch("snapshot")).channels[0].messages.map((m) => m.ts),
+    ["3", "4", "5"],
+  );
 });
