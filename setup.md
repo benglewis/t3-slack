@@ -80,3 +80,7 @@ Use **Disconnect Slack** while the companion is online to revoke the session and
 T3 saves unsent text and mentions separately for each conversation and reply thread after a brief pause. Reopen the conversation or choose Reply on the same message to resume. Sending, scheduling or erasing the text clears that draft. Edits and scheduling times are temporary.
 
 Drafts stay on the companion machine in `~/.local/share/t3-slack/drafts`, encrypted with a key derived from your Slack user token. Slack’s own clients cannot see them. Replacing the token makes previous drafts inaccessible. Clearing history preserves drafts. Running `node service.mjs uninstall --forget` deletes them.
+
+### Open a message in Slack
+
+Click a message timestamp to open it in the Slack app on the companion machine. The clock button in any Slack conversation header toggles timestamp links for your account on this device. Links start enabled. If the companion cannot launch Slack, T3 requests the message’s web permalink.

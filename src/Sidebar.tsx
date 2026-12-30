@@ -261,19 +261,25 @@ function useInbox() {
   const all = useMemo(() => (snapshot ? rows(snapshot) : []), [snapshot]);
   const key = "slack.sidebar:" + snapshot?.team + ":" + snapshot?.viewer;
   const reminders = useSnoozes(key);
-  type Settings = { prefs: Preferences; ids: string[]; mutedIds?: string[] };
+  type Settings = {
+    prefs: Preferences;
+    ids: string[];
+    timestampLinks?: boolean;
+    mutedIds?: string[];
+  };
   const [saved, save] = useState<Record<string, Settings>>({});
   const {
     prefs,
     ids,
+    timestampLinks = true,
     mutedIds = [],
   } = useMemo<Settings>(
     () =>
       saved[key] ?? JSON.parse(localStorage.getItem(key) || "null") ?? { prefs: defaults, ids: [] },
     [saved, key],
   );
-  function persist(prefs: Preferences, ids: string[], muted = mutedIds) {
-    const next = { prefs, ids, mutedIds: muted };
+  function persist(prefs: Preferences, ids: string[], muted = mutedIds, links = timestampLinks) {
+    const next = { prefs, ids, mutedIds: muted, timestampLinks: links };
     localStorage.setItem(key, JSON.stringify(next));
     save({ ...saved, [key]: next });
   }
@@ -353,6 +359,8 @@ function useInbox() {
     all,
     prefs,
     vips,
+    timestampLinks,
+    toggleTimestampLinks: () => persist(prefs, ids, mutedIds, !timestampLinks),
     toggleMute,
     muted,
     toggleVip,
@@ -389,6 +397,15 @@ export function SlackContent({ children }: { children: ReactNode }) {
         )}
         <span className="sl-header-title">{row.title}</span>
         <Action
+          label={
+            state.timestampLinks
+              ? "Disable timestamp links to Slack"
+              : "Enable timestamp links to Slack"
+          }
+          aria-pressed={state.timestampLinks}
+          onClick={state.toggleTimestampLinks}
+        />
+        <Action
           label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
           aria-pressed={state.muted.has(row.channel.id)}
           onClick={() => state.toggleMute(row.channel.id)}
@@ -413,6 +430,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
         match={state.match?.ts}
         channel={row.channel}
         messages={row.messages}
+        timestampLinks={state.timestampLinks}
         drafts={state.drafts}
         saved={snapshot.drafts}
         draftError={state.outbox.draftError}

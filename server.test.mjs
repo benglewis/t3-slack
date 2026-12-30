@@ -614,3 +614,28 @@ test("encrypted channel and reply drafts survive restarts and clear independentl
   await second("saveDraft", { channel: "C", text: "" });
   assert.deepEqual((await start()("snapshot")).drafts, { "C:2.3": "hello <@U>" });
 });
+
+test("timestamp launches the cached Slack reply in its workspace and rejects unknown targets", async () => {
+  const links = [];
+  const dispatch = companion(
+    async (method) => {
+      if (method === "auth.test") return { user_id: "U", team_id: "T" };
+      if (method === "users.list") return { members: [] };
+      if (method === "emoji.list") return { emoji: {} };
+      if (method === "users.conversations") return { channels: [{ id: "C" }] };
+      if (method === "conversations.info")
+        return { channel: { last_read: "1", unread_count_display: 1 } };
+      if (method === "conversations.history")
+        return { messages: [{ ts: "1", reply_count: 1, latest_reply: "2.000001" }] };
+      if (method === "conversations.replies")
+        return { messages: [{ ts: "1" }, { ts: "2.000001", thread_ts: "1" }] };
+      assert.fail(method);
+    },
+    { launch: (url) => links.push(url) },
+  );
+  await dispatch("snapshot");
+  await new Promise((resolve) => setImmediate(resolve));
+  await dispatch("openMessage", { channel: "C", ts: "2.000001" });
+  await assert.rejects(dispatch("openMessage", { channel: "C", ts: "3" }), /unknown_message/);
+  assert.deepEqual(links, ["slack://channel?team=T&id=C&message=2.000001&thread_ts=1"]);
+});

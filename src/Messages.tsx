@@ -44,6 +44,7 @@ export interface SlackMessage {
 }
 import { recentEmoji } from "./inbox";
 interface Props {
+  timestampLinks: boolean;
   drafts: DraftStore;
   saved?: Record<string, string>;
   draftError: boolean;
@@ -276,6 +277,35 @@ export default function Messages(p: Props) {
     const location = room ? (room.direct ? room.name : "#" + room.name) : "Slack";
     return link(url, label && label !== url ? label : "View message in " + location);
   }
+  function timestamp(room: string, ts: string) {
+    const stamp = <SlackTimestamp createdAt={new Date(Number(ts) * 1000).toISOString()} />;
+    if (!p.timestampLinks) return stamp;
+    async function open() {
+      try {
+        await call("openMessage", { channel: room, ts });
+      } catch {
+        try {
+          const { permalink } = await call("chat.getPermalink", { channel: room, message_ts: ts });
+          if (!permalink || !/^https:\/\/([a-z0-9-]+\.)*slack\.com\//i.test(permalink))
+            throw Error();
+          window.open(permalink, "_blank", "noopener,noreferrer");
+        } catch {
+          setError("Couldn’t open this message in Slack.");
+        }
+      }
+    }
+    return (
+      <button
+        type="button"
+        className="cursor-pointer hover:underline"
+        aria-label="Open message in Slack"
+        title="Open message in Slack"
+        onClick={() => void open()}
+      >
+        {stamp}
+      </button>
+    );
+  }
   function previews(m: SlackMessage) {
     const urls = new Set<string>(
       m.text?.match(/https:\/\/[\w-]+\.slack\.com\/archives\/[^\s<>|]+/gi) ?? [],
@@ -300,7 +330,7 @@ export default function Messages(p: Props) {
           <Avatar name={author} url={p.avatars?.[source.user ?? ""]} /> <strong>{author}</strong> ·{" "}
           {link(url, (room.direct ? "" : "#") + room.name)}
           <div>{fallback(source.text || source.files?.[0]?.name || "Attachment")}</div>
-          <SlackTimestamp createdAt={new Date(Number(source.ts) * 1000).toISOString()} />
+          {timestamp(room.id, source.ts)}
         </blockquote>,
       );
     }
@@ -675,7 +705,7 @@ export default function Messages(p: Props) {
                 </div>
               ) : (
                 <div className="sl-actions">
-                  <SlackTimestamp createdAt={new Date(Number(m.ts) * 1000).toISOString()} />
+                  {timestamp(channel, m.ts)}
 
                   {popup("React", m.ts, m)}
                   <Action

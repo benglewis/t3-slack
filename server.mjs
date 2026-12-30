@@ -1,5 +1,7 @@
 import { cacheWindow, vault, listen, pollDelay } from "./sync.mjs";
 import { sessions } from "./sessions.mjs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -199,7 +201,15 @@ async function threadReplies(call, channel, ts) {
   );
 }
 
-export function companion(call, { cache, drafts, socket, now = Date.now } = {}) {
+async function launchSlack(url) {
+  await promisify(execFile)(process.platform === "darwin" ? "/usr/bin/open" : "xdg-open", [url], {
+    timeout: 5000,
+  });
+}
+export function companion(
+  call,
+  { cache, drafts, socket, now = Date.now, launch = launchSlack } = {},
+) {
   const checked = new Map(),
     full = new Map(),
     dirty = new Map(),
@@ -549,6 +559,20 @@ export function companion(call, { cache, drafts, socket, now = Date.now } = {}) 
   let checks = [];
   let loading;
   return async (method, params = {}) => {
+    if (method === "openMessage") {
+      const room = channels.get(params.channel);
+      const message = room?.messages.find((m) => m.ts === params.ts);
+      if (!message || !identity?.team) throw Error("unknown_message");
+      const query = new URLSearchParams({ team: identity.team, id: room.id, message: message.ts });
+      if (message.thread_ts && message.thread_ts !== message.ts)
+        query.set("thread_ts", message.thread_ts);
+      try {
+        await launch("slack://channel?" + query);
+      } catch {
+        throw Error("slack_launch_failed");
+      }
+      return { ok: true };
+    }
     if (method === "saveDraft") {
       const { channel, thread_ts = "", text } = params;
       if (

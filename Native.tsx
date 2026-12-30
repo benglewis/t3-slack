@@ -9,6 +9,7 @@ import {
   ArrowUp,
   AtSign,
   Bold,
+  Clock,
   CalendarClock,
   Check,
   Code,
@@ -37,6 +38,8 @@ export { SidebarInset } from "./ui/sidebar";
 export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowParts";
 
 const icons = {
+  "Disable timestamp links to Slack": Clock,
+  "Enable timestamp links to Slack": Clock,
   "Mute in T3": Bell,
   "Unmute in T3": BellOff,
   Back: ArrowLeft,
