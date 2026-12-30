@@ -44,3 +44,7 @@ Use the clock on a sidebar row or a message to choose a T3 preset or custom time
 At the deadline, the thread returns to the main list with **Woke**, subject to your Slack filters. Open it to jump to the chosen message. Use the alarm to dismiss or snooze again. Dismissal restores normal unread and Settled placement.
 
 Wake times and message identifiers stay in this frontend’s local storage per Slack workspace and account. Reconnect in the same browser profile to see overdue reminders. Clearing site data removes them. Snoozes require no Slack permissions, send no notifications while the frontend is closed and leave Slack read cursors unchanged.
+
+### Mute in T3
+
+Use the bell in the conversation header to mute a DM, group DM or entire channel, including its discussions. Only unread direct mentions bring a muted conversation into the main list. Other activity stays in Settled and search. Scheduled snoozes still wake. Use the crossed-out bell to unmute. This preference is local to the current Slack account and device. It leaves Slack notifications and read state unchanged.

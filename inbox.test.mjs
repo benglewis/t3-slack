@@ -128,3 +128,39 @@ test("forward search ranks prefixes and narrows channels and group DMs", () => {
   assert.deepEqual(destinations(rooms, "@alex sam"), [rooms[0]]);
   assert.deepEqual(destinations(rooms, "missing"), []);
 });
+
+import { mentions, visibleUnread } from "./src/inbox.ts";
+test("muted conversations surface only unread direct mentions, including nested Slack rich text", () => {
+  const rich = {
+    blocks: [
+      {
+        type: "rich_text",
+        elements: [{ type: "rich_text_section", elements: [{ type: "user", user_id: "me" }] }],
+      },
+    ],
+  };
+  for (const direct of [true, false]) {
+    const messages = [
+      { text: "<@me>", read: true },
+      { text: "<!channel> <@other>" },
+      { text: "ordinary" },
+    ];
+    function check(list, pane) {
+      return matches(
+        list.map((m) => ({
+          author: "a",
+          mentions: mentions(m),
+          unread: visibleUnread(!m.read, true, mentions(m), "me"),
+        })),
+        direct,
+        pane,
+        { regular, settled: regular },
+      );
+    }
+    assert.equal(check(messages, "regular"), false);
+    assert.equal(check(messages, "settled"), true);
+    assert.equal(check([...messages, rich], "regular"), true);
+    assert.equal(check([...messages, { text: "<@me|name>" }], "settled"), false);
+  }
+  assert.equal(visibleUnread(true, false, [], "me"), true);
+});

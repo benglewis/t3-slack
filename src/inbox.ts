@@ -97,3 +97,25 @@ export function destinations(rooms: Destination[], query: string) {
   }
   return prefix.concat(others);
 }
+
+import type { Part } from "./format";
+export function mentions(message: { text?: string; blocks?: Part[] }) {
+  const ids: string[] = [];
+  function visit(part: Part) {
+    if (part.type === "user" && part.user_id) ids.push(part.user_id);
+    part.elements?.forEach(visit);
+  }
+  const rich = message.blocks?.filter((b) => b.type === "rich_text");
+  if (rich?.length) rich.forEach(visit);
+  else
+    for (const match of (message.text ?? "").matchAll(/<@(\w+)(?:\|[^>]*)?>/g)) ids.push(match[1]);
+  return ids;
+}
+export function visibleUnread(
+  unread: boolean,
+  muted: boolean,
+  ids: readonly string[],
+  viewer: string,
+) {
+  return unread && (!muted || ids.includes(viewer));
+}

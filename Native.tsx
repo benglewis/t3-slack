@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useRouter, useLocation } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import {
+  Bell,
+  BellOff,
   ArrowLeft,
   ArrowUp,
   AtSign,
@@ -34,6 +36,8 @@ export { SidebarInset } from "./ui/sidebar";
 export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowParts";
 
 const icons = {
+  "Mute in T3": Bell,
+  "Unmute in T3": BellOff,
   Back: ArrowLeft,
   "Load older messages": HistoryIcon,
   Send: ArrowUp,
@@ -191,6 +195,7 @@ export function ConversationRow({
   name,
   preview,
   direct,
+  muted,
   replyCount,
   active,
   settled,
@@ -201,7 +206,7 @@ export function ConversationRow({
   children,
 }) {
   const layout = resolveSidebarRowLayout(useClientSettings((s) => s.sidebarRowLayout));
-  const Icon = direct ? UserRound : Hash;
+  const Icon = muted ? BellOff : direct ? UserRound : Hash;
   const parts = {
     projectIcon: <Icon size={14} aria-hidden="true" />,
     projectName: (
@@ -243,7 +248,7 @@ export function ConversationRow({
         type="button"
         className="sl-open"
         aria-current={active || undefined}
-        aria-label={name + " · " + preview}
+        aria-label={(muted ? "Muted in T3 · " : "") + name + " · " + preview}
         title={name + " · " + preview}
         disabled={disabled}
         onClick={open}

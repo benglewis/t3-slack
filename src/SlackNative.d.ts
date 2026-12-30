@@ -46,6 +46,7 @@ export const ConversationRow: ComponentType<{
   name: string;
   preview: string;
   direct: boolean;
+  muted?: boolean;
   replyCount?: number;
   active?: boolean;
   settled?: boolean;

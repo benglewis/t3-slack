@@ -19,7 +19,16 @@ import {
 } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
 import { useReads } from "./reads";
-import { groupPosts, interleave, filters, inPane, type Pane, type Preferences } from "./inbox";
+import {
+  mentions,
+  visibleUnread,
+  groupPosts,
+  interleave,
+  filters,
+  inPane,
+  type Pane,
+  type Preferences,
+} from "./inbox";
 import "./sidebar.css";
 import { useSnoozes } from "./snoozes";
 import type { Reminder } from "./inbox";
@@ -159,15 +168,25 @@ function useInbox() {
   const all = useMemo(() => (snapshot ? rows(snapshot) : []), [snapshot]);
   const key = "slack.sidebar:" + snapshot?.team + ":" + snapshot?.viewer;
   const reminders = useSnoozes(key);
-  const [saved, save] = useState<Record<string, { prefs: Preferences; ids: string[] }>>({});
-  const { prefs, ids } = useMemo(
+  type Settings = { prefs: Preferences; ids: string[]; mutedIds?: string[] };
+  const [saved, save] = useState<Record<string, Settings>>({});
+  const {
+    prefs,
+    ids,
+    mutedIds = [],
+  } = useMemo<Settings>(
     () =>
       saved[key] ?? JSON.parse(localStorage.getItem(key) || "null") ?? { prefs: defaults, ids: [] },
     [saved, key],
-  ) as { prefs: Preferences; ids: string[] };
-  function persist(prefs: Preferences, ids: string[]) {
-    localStorage.setItem(key, JSON.stringify({ prefs, ids }));
-    save({ ...saved, [key]: { prefs, ids } });
+  );
+  function persist(prefs: Preferences, ids: string[], muted = mutedIds) {
+    const next = { prefs, ids, mutedIds: muted };
+    localStorage.setItem(key, JSON.stringify(next));
+    save({ ...saved, [key]: next });
+  }
+  const muted = new Set(mutedIds);
+  function toggleMute(id: string) {
+    persist(prefs, ids, muted.has(id) ? mutedIds.filter((x) => x !== id) : [...mutedIds, id]);
   }
   const vips = new Set(ids);
   function toggleVip(id: string) {
@@ -239,6 +258,8 @@ function useInbox() {
     all,
     prefs,
     vips,
+    toggleMute,
+    muted,
     toggleVip,
     update: (p: Preferences) => persist(p, ids),
     selected,
@@ -266,6 +287,11 @@ export function SlackContent({ children }: { children: ReactNode }) {
       <header data-chat-header className="sl-topbar">
         <Action label="Back" onClick={() => select("")} />
         <span className="sl-header-title">{row.title}</span>
+        <Action
+          label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
+          aria-pressed={state.muted.has(row.channel.id)}
+          onClick={() => state.toggleMute(row.channel.id)}
+        />
         {!row.threadRoot && row.channel.before && (
           <Action
             label="Load older messages"
@@ -443,6 +469,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
     all,
     prefs,
     vips,
+    muted,
     update,
     select,
     selected,
@@ -495,11 +522,21 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
     return inPane(
       {
         direct: channel.direct,
-        messages: messages.map((m) => ({
-          author: m.user || "",
-          mentions: Array.from((m.text || "").matchAll(/<@(\w+)(?:\|[^>]*)?>/g), (x) => x[1]),
-          unread: awake || reads.unread(channel.id, m.ts),
-        })),
+        messages: messages.map((m) => {
+          const ids = mentions(m);
+          return {
+            author: m.user || "",
+            mentions: ids,
+            unread:
+              awake ||
+              visibleUnread(
+                reads.unread(channel.id, m.ts),
+                muted.has(channel.id),
+                ids,
+                snapshot!.viewer,
+              ),
+          };
+        }),
       },
       pane,
       prefs,
@@ -522,12 +559,24 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
           return setting.filter === "all" || (!!room && matches(room, [{ ts: value.ts }], true));
         })
       : [];
+  function mentionTarget(row: ReturnType<typeof rows>[number]) {
+    if (!regular || !muted.has(row.channel.id)) return;
+    return row.messages.findLast((m) =>
+      visibleUnread(reads.unread(row.channel.id, m.ts), true, mentions(m), snapshot!.viewer),
+    );
+  }
   const items = all.filter(
     (row) =>
       !hidden.has(row.id) &&
       (regular || !older || row.channel.id === older) &&
       matches(row.channel, row.messages),
   );
+  const ranked = items
+    .map((row) => {
+      const mention = mentionTarget(row);
+      return { row, mention, time: Number(mention?.ts ?? row.latest) * 1000 };
+    })
+    .sort((a, b) => b.time - a.time);
   return (
     <>
       <section className="slack-pane" aria-label={regular ? "Unread Slack" : "Settled Slack"}>
@@ -605,8 +654,8 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
           time: value.until,
           rows: [<ReminderRow awake key={id} id={id} value={value} />],
         })),
-        ...items.slice(0, limit).map((row) => ({
-          time: Number(row.latest) * 1000,
+        ...ranked.slice(0, limit).map(({ row, mention, time }) => ({
+          time,
           rows: [
             <ConversationRow
               key={"slack:" + row.id}
@@ -614,12 +663,13 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
               settled={!regular}
               name={row.channel.name}
               direct={row.channel.direct}
-              time={new Date(Number(row.latest) * 1000).toISOString()}
+              muted={muted.has(row.channel.id)}
+              time={new Date(time).toISOString()}
               preview={
-                regular && !row.threadRoot
+                regular && (mention || !row.threadRoot)
                   ? (
-                      row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))?.text ||
-                      "Attachment"
+                      (mention ?? row.messages.findLast((m) => reads.unread(row.channel.id, m.ts)))
+                        ?.text || "Attachment"
                     ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
                   : row.preview
               }
@@ -629,7 +679,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                   : undefined
               }
               open={() => {
-                select(row.id);
+                select(row.id, mention?.ts);
                 const root = row.messages[0];
                 if (row.threadRoot && (root.reply_count ?? 0) > row.messages.length - 1)
                   void loadHistory(row.channel.id, row.threadRoot);
