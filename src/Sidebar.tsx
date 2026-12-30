@@ -49,6 +49,7 @@ type Channel = {
   messages: SlackMessage[];
 };
 type Snapshot = {
+  drafts?: Record<string, string>;
   profiles?: Record<string, Profile>;
   socketMode?: "connected" | "reconnecting" | "off";
   avatars?: Record<string, string>;
@@ -107,12 +108,35 @@ export type Outgoing = {
   failed?: boolean;
 };
 
+function draftStore(api: (method: string, params: object) => Promise<unknown>) {
+  const values = new Map<string, string>();
+  const writes = new Map<string, Promise<void>>();
+  function save(key: string, text: string) {
+    values.set(key, text);
+    const [channel, thread_ts] = key.split(":");
+    const write = (writes.get(key) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        if (values.get(key) === text) await api("saveDraft", { channel, thread_ts, text });
+      })
+      .finally(() => {
+        if (writes.get(key) === write) writes.delete(key);
+      });
+    writes.set(key, write);
+    return write;
+  }
+  return { read: (key: string, initial: string) => values.get(key) ?? initial, save };
+}
+export type DraftStore = ReturnType<typeof draftStore>;
+
 function useOutbox(
   snapshot: Snapshot | null,
   api: (method: string, params: object) => Promise<{ ts?: string }>,
   refresh: () => void,
+  drafts: DraftStore,
 ) {
   const account = JSON.stringify([snapshot?.team, snapshot?.viewer]);
+  const [draftError, setDraftError] = useState(false);
   const [owner, setOwner] = useState(account);
   const [items, setItems] = useState<Outgoing[]>([]);
   const pending = useMemo(
@@ -135,6 +159,9 @@ function useOutbox(
     try {
       const result = await api("chat.postMessage", body);
       if (!result.ts) throw Error("Missing message timestamp");
+      const key = channel + ":" + (thread_ts ?? "");
+      if (drafts.read(key, "").trim() === text)
+        void drafts.save(key, "").catch(() => setDraftError(true));
       setItems((list) =>
         list.map((entry) => (same(entry) ? { ...body, confirmed: result.ts } : entry)),
       );
@@ -145,6 +172,7 @@ function useOutbox(
   }
   return {
     pending,
+    draftError,
     post,
     dismiss: (id: string) => setItems((list) => list.filter((item) => item.client_msg_id !== id)),
   };
@@ -227,7 +255,8 @@ function useInbox() {
       clearTimeout(timer);
     };
   }, [api, version, token]);
-  const outbox = useOutbox(snapshot, api, refresh);
+  const drafts = useMemo(() => draftStore(api), [api]);
+  const outbox = useOutbox(snapshot, api, refresh, drafts);
   const reads = useReads(snapshot, api);
   const all = useMemo(() => (snapshot ? rows(snapshot) : []), [snapshot]);
   const key = "slack.sidebar:" + snapshot?.team + ":" + snapshot?.viewer;
@@ -317,6 +346,7 @@ function useInbox() {
     historyError,
     token,
     outbox,
+    drafts,
     snapshot,
     error: error || reads.syncError || snapshot?.errors?.[0],
     reads,
@@ -383,6 +413,9 @@ export function SlackContent({ children }: { children: ReactNode }) {
         match={state.match?.ts}
         channel={row.channel}
         messages={row.messages}
+        drafts={state.drafts}
+        saved={snapshot.drafts}
+        draftError={state.outbox.draftError}
         post={state.outbox.post}
         dismiss={state.outbox.dismiss}
         pending={state.outbox.pending.filter(

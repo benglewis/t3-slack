@@ -18,7 +18,7 @@ import data from "emoji-datasource/emoji.json";
 import { slackTarget, richText, markdown, linkLabel, type Part } from "./format";
 import "./messages.css";
 
-import type { Outgoing } from "./Sidebar";
+import type { DraftStore, Outgoing } from "./Sidebar";
 export interface SlackMessage {
   client_msg_id?: string;
   user?: string;
@@ -44,6 +44,9 @@ export interface SlackMessage {
 }
 import { recentEmoji } from "./inbox";
 interface Props {
+  drafts: DraftStore;
+  saved?: Record<string, string>;
+  draftError: boolean;
   pending: Outgoing[];
   post: (item: Outgoing) => Promise<void>;
   dismiss: (id: string) => void;
@@ -156,11 +159,54 @@ export default function Messages(p: Props) {
       return value;
     };
   }, [p.api]);
-  const [draft, write] = useState("");
-  const bound = useRef<Parameters<typeof encodeMentions>[1]>([]);
+  const keyFor = (root?: string) => p.channel.id + ":" + (root ?? p.threadRoot ?? "");
+  function restore(root?: string) {
+    const key = keyFor(root);
+    const bindings: Parameters<typeof encodeMentions>[1] = [];
+    const text = displayNames(p.drafts.read(key, p.saved?.[key] ?? ""), p.users, bindings);
+    return { text, bindings };
+  }
+  const [initial] = useState(() => restore());
+  const [draft, write] = useState(initial.text);
+  const bound = useRef(initial.bindings);
+  const [saveFailed, failSave] = useState(false);
+  const queued = useRef<(() => void) | null>(null);
+  function persist(text: string) {
+    const key = keyFor(thread);
+    void p.drafts.save(key, text).then(
+      () => failSave(false),
+      () => failSave(true),
+    );
+  }
+  useEffect(() => {
+    const flush = () => queued.current?.();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
+  function switchReply(root?: string) {
+    queued.current?.();
+    const next = restore(root);
+    bound.current = next.bindings;
+    write(next.text);
+    complete(null);
+    setThread(root);
+  }
+  const timer = useRef<number>(undefined);
   function setDraft(next: string, caret?: number) {
     bound.current = editMentions(draft, next, bound.current, caret);
     write(next);
+    if (edit) return;
+    clearTimeout(timer.current);
+    const flush = () => {
+      clearTimeout(timer.current);
+      queued.current = null;
+      persist(encodeMentions(next, bound.current));
+    };
+    queued.current = flush;
+    timer.current = window.setTimeout(flush, 250);
   }
   function beginEdit(text: string) {
     bound.current = [];
@@ -346,11 +392,13 @@ export default function Messages(p: Props) {
   }
   function reset() {
     complete(null);
-    setDraft("");
+    bound.current = [];
+    write("");
     setScheduling(false);
     setTime("");
     setEdit(undefined);
-    setThread(undefined);
+    if (thread && !p.threadRoot) switchReply();
+    else setThread(undefined);
   }
   function send() {
     void run(async () => {
@@ -358,6 +406,10 @@ export default function Messages(p: Props) {
       if (!edit && scheduling && !time) throw Error("Choose a delivery time");
       if (!text) throw Error("Enter a message");
       const body = { channel, text, blocks: richText(text) };
+      if (!edit) {
+        if (queued.current) queued.current();
+        else persist(encodeMentions(draft, bound.current));
+      }
       if (edit) await call("chat.update", { ...body, ts: edit });
       else if (time)
         await call("chat.scheduleMessage", {
@@ -366,6 +418,7 @@ export default function Messages(p: Props) {
           post_at: Math.floor(Date.parse(time) / 1000),
         });
       else void p.post({ ...body, thread_ts: target, client_msg_id: crypto.randomUUID() });
+      if (!edit && time) persist("");
       reset();
     }, !!edit || !!time);
   }
@@ -629,7 +682,7 @@ export default function Messages(p: Props) {
                     label="Reply in thread"
                     disabled={!!edit}
                     onClick={() => {
-                      setThread(m.thread_ts ?? m.ts);
+                      switchReply(m.thread_ts ?? m.ts);
                       input.current?.focus();
                     }}
                   />
@@ -712,6 +765,9 @@ export default function Messages(p: Props) {
           </div>
         )}
         <div className="sl-compose" data-chat-composer-form="true">
+          {(saveFailed || p.draftError) && (
+            <div role="alert">Couldn’t sync draft with the companion.</div>
+          )}
           {error && <div role="alert">{error}</div>}
           {(edit || thread) && (
             <div>
@@ -719,7 +775,7 @@ export default function Messages(p: Props) {
                 ? "Editing message"
                 : "Replying to " +
                   (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
-              <Action label="Cancel" onClick={() => (edit ? reset() : setThread(undefined))} />
+              <Action label="Cancel" onClick={() => (edit ? reset() : switchReply())} />
             </div>
           )}
 

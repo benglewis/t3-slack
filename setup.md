@@ -74,3 +74,9 @@ Update both the companion and frontend before pairing. Enter the code once. The 
 Check **Remember this device** before connecting to stay signed in across T3 and companion restarts for 30 days. The frontend stores a non-exportable signing key in IndexedDB. The companion stores public keys and expiry dates in `~/.local/share/t3-slack/devices.json`, bound to the Slack token. Replacing the token requires pairing again. Neither option saves your pairing code.
 
 Use **Disconnect Slack** while the companion is online to revoke the session and remove its local credential. Disconnect before switching to another custom frontend. Code running under the same T3 origin can use the stored credential, so only remember trusted profiles. To revoke every remembered device, stop the companion, remove `~/.local/share/t3-slack/devices.json` and start it again.
+
+### Drafts
+
+T3 saves unsent text and mentions separately for each conversation and reply thread after a brief pause. Reopen the conversation or choose Reply on the same message to resume. Sending, scheduling or erasing the text clears that draft. Edits and scheduling times are temporary.
+
+Drafts stay on the companion machine in `~/.local/share/t3-slack/drafts`, encrypted with a key derived from your Slack user token. Slack’s own clients cannot see them. Replacing the token makes previous drafts inaccessible. Clearing history preserves drafts. Running `node service.mjs uninstall --forget` deletes them.

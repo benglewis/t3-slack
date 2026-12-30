@@ -199,7 +199,7 @@ async function threadReplies(call, channel, ts) {
   );
 }
 
-export function companion(call, { cache, socket, now = Date.now } = {}) {
+export function companion(call, { cache, drafts, socket, now = Date.now } = {}) {
   const checked = new Map(),
     full = new Map(),
     dirty = new Map(),
@@ -536,10 +536,32 @@ export function companion(call, { cache, socket, now = Date.now } = {}) {
     directory = now();
   }
 
+  const savedDrafts = new Map(Object.entries(drafts?.read("messages") ?? {}));
+  function saveDraft(key, text) {
+    const next = new Map(savedDrafts);
+    if (text) next.set(key, text);
+    else next.delete(key);
+    drafts.write("messages", Object.fromEntries(next));
+    if (text) savedDrafts.set(key, text);
+    else savedDrafts.delete(key);
+  }
   const presences = new Map();
   let checks = [];
   let loading;
   return async (method, params = {}) => {
+    if (method === "saveDraft") {
+      const { channel, thread_ts = "", text } = params;
+      if (
+        !drafts ||
+        !channels.has(channel) ||
+        typeof text !== "string" ||
+        typeof thread_ts !== "string" ||
+        (thread_ts && !/^\d+(?:\.\d+)?$/.test(thread_ts))
+      )
+        throw Error("invalid_draft");
+      saveDraft(channel + ":" + thread_ts, text);
+      return { ok: true };
+    }
     if (method === "snapshot") {
       if (!directory || now() - directory > 900000) {
         loading ??= load().finally(() => {
@@ -559,6 +581,13 @@ export function companion(call, { cache, socket, now = Date.now } = {}) {
         revision,
         delta,
         ...(delta ? {} : identity),
+        ...(!delta && drafts
+          ? {
+              drafts: Object.fromEntries(
+                [...savedDrafts].filter(([key]) => channels.has(key.split(":")[0])),
+              ),
+            }
+          : {}),
         // Keep Slack's raw cursor private to the sync logic when Slack reports no unread messages.
         channels: [...channels.values()]
           .filter((row) => !delta || row.revision > since)
@@ -762,6 +791,7 @@ export function start(token, paired) {
     handler(
       companion(slackClient(token), {
         cache,
+        drafts: vault(join(dir, "drafts"), token),
         socket: appToken ? (notify, status) => listen(appToken, notify, status) : undefined,
       }),
       code,

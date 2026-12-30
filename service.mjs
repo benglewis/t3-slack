@@ -241,7 +241,10 @@ async function main(action) {
       }
       for (const name of ["cache", "socket"])
         fs.rmSync(path.join(dir, name), { recursive: true, force: true });
-      if (process.argv[3] === "--forget") secret(cfg, "forget");
+      if (process.argv[3] === "--forget") {
+        secret(cfg, "forget");
+        fs.rmSync(path.join(dir, "drafts"), { recursive: true, force: true });
+      }
       for (const name of [
         "keychain",
         "service.mjs",

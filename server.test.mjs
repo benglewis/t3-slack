@@ -585,3 +585,32 @@ test("profile cards share presence checks and bound requests even in busy timeli
   assert.equal(count, 30);
   await assert.rejects(get("unknown"), /unknown_user/);
 });
+
+test("encrypted channel and reply drafts survive restarts and clear independently", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-drafts-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const call = async (method) => {
+    if (method === "auth.test") return { user_id: "U", team_id: "T" };
+    if (method === "users.list") return { members: [] };
+    if (method === "emoji.list") return { emoji: {} };
+    if (method === "users.conversations") return { channels: [{ id: "C" }] };
+    if (method === "conversations.info")
+      return { channel: { last_read: "1", unread_count_display: 0 } };
+    if (method === "conversations.history") return { messages: [] };
+    assert.fail(method);
+  };
+  const start = () => companion(call, { drafts: vault(dir, "token") });
+  const first = start();
+  await first("snapshot");
+  await first("saveDraft", { channel: "C", text: "private fixture" });
+  await first("saveDraft", { channel: "C", thread_ts: "2.3", text: "hello <@U>" });
+  await assert.rejects(first("saveDraft", { channel: "D", text: "x" }), /invalid_draft/);
+  assert.ok(!readFileSync(join(dir, readdirSync(dir)[0])).includes("private fixture"));
+  const second = start();
+  assert.deepEqual((await second("snapshot")).drafts, {
+    "C:": "private fixture",
+    "C:2.3": "hello <@U>",
+  });
+  await second("saveDraft", { channel: "C", text: "" });
+  assert.deepEqual((await start()("snapshot")).drafts, { "C:2.3": "hello <@U>" });
+});
