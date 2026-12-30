@@ -178,3 +178,83 @@ export function Snooze({ schedule, dismiss }) {
     />
   );
 }
+
+import { Hash, UserRound, MessagesSquare } from "lucide-react";
+import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { RelativeTimeLabel as Time } from "./sidebar/SidebarThreadRow";
+import { TimelineRowTimestamp as Timestamp } from "./chat/TimelineRowParts";
+export function SlackTimestamp({ createdAt }) {
+  const format = useClientSettings((s) => s.timestampFormat);
+  return <Timestamp createdAt={createdAt} timestampFormat={format} alwaysVisible />;
+}
+export function ConversationRow({
+  name,
+  preview,
+  direct,
+  replyCount,
+  active,
+  settled,
+  open,
+  disabled,
+  time,
+  status,
+  children,
+}) {
+  const layout = resolveSidebarRowLayout(useClientSettings((s) => s.sidebarRowLayout));
+  const Icon = direct ? UserRound : Hash;
+  const parts = {
+    projectIcon: <Icon size={14} aria-hidden="true" />,
+    projectName: (
+      <span className="sl-room" dir="auto">
+        {name}
+      </span>
+    ),
+    title: (
+      <span className="sl-title" dir="auto">
+        {preview}
+      </span>
+    ),
+    time: <span className="sl-time">{status ?? (time && <Time timestamp={time} />)}</span>,
+  };
+  const lines = ["top", "middle", "bottom"].map((line) => {
+    const tokens = layout[line].filter((t) => parts[t.id]);
+    if (line === "bottom" && replyCount) tokens.push({ id: "replies", key: "replies" });
+    if (!tokens.length && !layout.keepLines.includes(line)) return null;
+    return (
+      <span key={line} className="sl-line" data-line={line}>
+        {tokens.map((t) => (
+          <span className="sl-item" data-part={t.id} data-wrap={t.form === "wrap"} key={t.key}>
+            {t.id === "replies" ? (
+              <>
+                <MessagesSquare size={13} />
+                {replyCount} {replyCount === 1 ? "reply" : "replies"}
+              </>
+            ) : (
+              parts[t.id]
+            )}
+          </span>
+        ))}
+      </span>
+    );
+  });
+  return (
+    <div className="sl-thread" data-active={active} data-settled={settled}>
+      <button
+        type="button"
+        className="sl-open"
+        aria-current={active || undefined}
+        aria-label={name + " · " + preview}
+        title={name + " · " + preview}
+        disabled={disabled}
+        onClick={open}
+      >
+        {lines}
+      </button>
+      {children && (
+        <div className="sl-row-actions" data-status={!!status}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}

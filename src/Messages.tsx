@@ -8,7 +8,7 @@ import {
   Editor,
   History,
   MessageAuthorHeading,
-  TimelineRowTimestamp,
+  SlackTimestamp,
   type EditorHandle,
 } from "./SlackNative";
 import { useState, useRef, type ReactNode } from "react";
@@ -446,19 +446,7 @@ export default function Messages(p: Props) {
               <header>
                 <MessageAuthorHeading>{author}</MessageAuthorHeading>
                 <strong>{author}</strong>
-                {m.user && (
-                  <Action
-                    label="Toggle VIP"
-                    aria-pressed={p.vips.has(m.user)}
-                    onClick={() => p.toggleVip(m.user!)}
-                  />
-                )}
-                <TimelineRowTimestamp
-                  createdAt={new Date(Number(m.ts) * 1000).toISOString()}
-                  timestampFormat="locale"
-                  alwaysVisible
-                />
-                {p.unread(m.ts) && <b>Unread</b>}
+                {p.unread(m.ts) && <span className="sl-unread">Unread</span>}
               </header>
               <div className="sl-body">
                 {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
@@ -493,6 +481,15 @@ export default function Messages(p: Props) {
                 </div>
               )}
               <div className="sl-actions">
+                {m.user && (
+                  <Action
+                    label="Toggle VIP"
+                    aria-pressed={p.vips.has(m.user)}
+                    onClick={() => p.toggleVip(m.user!)}
+                  />
+                )}
+                <SlackTimestamp createdAt={new Date(Number(m.ts) * 1000).toISOString()} />
+
                 {popup("React", m.ts, m)}
                 <Action
                   label="Reply in thread"
@@ -590,15 +587,6 @@ export default function Messages(p: Props) {
             </div>
           )}
 
-          <div className="sl-actions">
-            <Action label="Bold" onClick={() => insert("**", "**")} />
-            <Action label="Italic" onClick={() => insert("_", "_")} />
-            <Action label="Strike" onClick={() => insert("~~", "~~")} />
-            <Action label="Code" onClick={() => insert("`", "`")} />
-            <Action label="Link" onClick={() => insert("[", "](https://)")} />
-            {popup("Mention", "mention")}
-            {popup("Emoji", "emoji")}
-          </div>
           <Editor
             editorRef={input}
             disabled={busy}
@@ -615,6 +603,13 @@ export default function Messages(p: Props) {
             placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
           />
           <div className="sl-actions">
+            <Action label="Bold" onClick={() => insert("**", "**")} />
+            <Action label="Italic" onClick={() => insert("_", "_")} />
+            <Action label="Strike" onClick={() => insert("~~", "~~")} />
+            <Action label="Code" onClick={() => insert("`", "`")} />
+            <Action label="Link" onClick={() => insert("[", "](https://)")} />
+            {popup("Mention", "mention")}
+            {popup("Emoji", "emoji")}
             {!edit && (
               <Action
                 label="Schedule"

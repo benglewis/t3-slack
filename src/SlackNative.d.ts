@@ -41,3 +41,18 @@ export const Picker: ComponentType<{
 export function activityTime(thread: unknown): string | null;
 export const RelativeTimeLabel: ComponentType<{ timestamp: string }>;
 export const Snooze: ComponentType<{ schedule: (until: number) => void; dismiss?: () => void }>;
+
+export const ConversationRow: ComponentType<{
+  name: string;
+  preview: string;
+  direct: boolean;
+  replyCount?: number;
+  active?: boolean;
+  settled?: boolean;
+  open: () => void;
+  disabled?: boolean;
+  time?: string;
+  status?: string;
+  children?: ReactNode;
+}>;
+export const SlackTimestamp: ComponentType<{ createdAt: string }>;

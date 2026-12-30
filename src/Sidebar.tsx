@@ -11,7 +11,7 @@ import {
 } from "react";
 import {
   Snooze,
-  RelativeTimeLabel,
+  ConversationRow,
   activityTime,
   Action,
   SidebarInset,
@@ -265,7 +265,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
     <SidebarInset>
       <header data-chat-header className="sl-topbar">
         <Action label="Back" onClick={() => select("")} />
-        <strong>{row.title}</strong>
+        <span className="sl-header-title">{row.title}</span>
         {!row.threadRoot && row.channel.before && (
           <Action
             label="Load older messages"
@@ -359,16 +359,16 @@ function ReminderRow({
     }
   }
   return (
-    <div className="slack-pane sl-interleaved">
-      <button className="slack-row" disabled={busy || !room} onClick={() => void open()}>
-        <span>
-          {room ? (room.direct ? "" : "#") + room.name : "Slack"} ·{" "}
-          {awake ? "Woke" : new Date(value.until).toLocaleString()}
-        </span>
-        <small>{error || message?.text || "Open Slack message"}</small>
-      </button>
+    <ConversationRow
+      name={room?.name ?? "Slack"}
+      direct={!!room?.direct}
+      preview={error || message?.text || "Open Slack message"}
+      status={awake ? "Woke" : new Date(value.until).toLocaleString()}
+      disabled={busy || !room}
+      open={() => void open()}
+    >
       <ReminderButton id={id} target={value} />
-    </div>
+    </ConversationRow>
   );
 }
 export function SlackList({
@@ -608,46 +608,35 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
         ...items.slice(0, limit).map((row) => ({
           time: Number(row.latest) * 1000,
           rows: [
-            <div className="slack-pane sl-interleaved" key={"slack:" + row.id}>
-              <button
-                className="slack-row"
-                aria-current={selected === row.id}
-                key={row.id}
-                onClick={() => {
-                  select(row.id);
-                  const root = row.messages[0];
-                  if (row.threadRoot && (root.reply_count ?? 0) > row.messages.length - 1)
-                    void loadHistory(row.channel.id, row.threadRoot);
-                }}
-              >
-                <span>
-                  {regular && <i />}
-                  <span style={{ float: "right", marginLeft: 6 }}>
-                    <RelativeTimeLabel
-                      timestamp={new Date(Number(row.latest) * 1000).toISOString()}
-                    />
-                  </span>
-                  {row.title}
-                </span>
-                <small>
-                  {regular && !row.threadRoot
-                    ? (
-                        row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))?.text ||
-                        "Attachment"
-                      ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
-                    : row.preview}
-                </small>
-                {row.threadRoot && (row.messages.length > 1 || !!row.messages[0].reply_count) && (
-                  <small>
-                    ↳ {row.messages[0].reply_count ?? row.messages.length - 1}{" "}
-                    {(row.messages[0].reply_count ?? row.messages.length - 1) === 1
-                      ? "reply"
-                      : "replies"}
-                  </small>
-                )}
-              </button>
+            <ConversationRow
+              key={"slack:" + row.id}
+              active={selected === row.id}
+              settled={!regular}
+              name={row.channel.name}
+              direct={row.channel.direct}
+              time={new Date(Number(row.latest) * 1000).toISOString()}
+              preview={
+                regular && !row.threadRoot
+                  ? (
+                      row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))?.text ||
+                      "Attachment"
+                    ).replace(/<@(\w+)>/g, (_, id) => "@" + (snapshot.users[id] || id))
+                  : row.preview
+              }
+              replyCount={
+                row.threadRoot
+                  ? (row.messages[0].reply_count ?? row.messages.length - 1)
+                  : undefined
+              }
+              open={() => {
+                select(row.id);
+                const root = row.messages[0];
+                if (row.threadRoot && (root.reply_count ?? 0) > row.messages.length - 1)
+                  void loadHistory(row.channel.id, row.threadRoot);
+              }}
+            >
               <ReminderButton id={row.id} target={target(row.channel.id, row.messages.at(-1)!)} />
-            </div>,
+            </ConversationRow>,
           ],
         })),
       ])}
@@ -731,11 +720,13 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
         .map(([id, hit]) => {
           const room = channels.get(hit.channel)!;
           return (
-            <button
-              className="slack-row"
+            <ConversationRow
+              name={room.name}
+              direct={room.direct}
+              preview={hit.text}
               key={id}
               disabled={busy}
-              onClick={() =>
+              open={() =>
                 void run(async () => {
                   const root = room.messages.find((m) => m.ts === hit.root);
                   if (!room.messages.some((m) => m.ts === hit.ts) || root?.reply_count) {
@@ -746,13 +737,7 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
                   clear();
                 })
               }
-            >
-              <span>
-                {room.direct ? "" : "#"}
-                {room.name}
-              </span>
-              <small>{hit.text}</small>
-            </button>
+            />
           );
         })}
       {hits.size > limit && (
