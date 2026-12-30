@@ -68,6 +68,9 @@ export async function history(call, channel, previous, force = false, mode = "re
   const older = mode === "older";
   const info = older ? previous : (await call("conversations.info", { channel })).channel;
   const last_read = info.last_read || "0";
+  const caughtUp = older
+    ? previous.caughtUp
+    : (info.unread_count_display ?? info.unread_count) === 0;
   const page = await call("conversations.history", {
     channel,
     limit: older ? 50 : 15,
@@ -103,7 +106,9 @@ export async function history(call, channel, previous, force = false, mode = "re
     if (
       !old &&
       !previous?.direct &&
-      (!Number(last_read) || Number(parent.latest_reply || parent.ts) <= Number(last_read))
+      (caughtUp ||
+        !Number(last_read) ||
+        Number(parent.latest_reply || parent.ts) <= Number(last_read))
     )
       continue;
     const replies =
@@ -128,6 +133,7 @@ export async function history(call, channel, previous, force = false, mode = "re
   }
   return {
     before,
+    ...(caughtUp ? { caughtUp: true } : {}),
     last_read,
     complete,
     messages: [...messages.values()]
@@ -150,6 +156,29 @@ export function companion(call) {
   let directoryRevision = 0;
   const channels = new Map();
   const errors = new Map();
+  const groupMembers = new Map();
+
+  function groupName(ids) {
+    return (
+      ids
+        .filter((id) => id !== identity.viewer)
+        .map((id) => identity.users[id] || id)
+        .join(", ") || "Group DM"
+    );
+  }
+
+  async function resolveGroup(row) {
+    if (!row.group || groupMembers.has(row.id)) return;
+    try {
+      const ids = await pages(call, "conversations.members", "members", { channel: row.id });
+      if (channels.get(row.id) !== row) return;
+      groupMembers.set(row.id, ids);
+      row.name = groupName(ids);
+      row.revision = ++revision;
+    } catch {
+      // A directory lookup failure must not block messages. Retry on the next scan.
+    }
+  }
   const pending = new Map();
 
   function refresh(id, force = false, mode = "recent") {
@@ -163,6 +192,7 @@ export function companion(call) {
       .then((result) => {
         if (Number(row.last_read) > Number(result.last_read)) result.last_read = row.last_read;
         if (
+          Boolean(row.caughtUp) !== Boolean(result.caughtUp) ||
           row.before !== result.before ||
           row.last_read !== result.last_read ||
           row.complete !== result.complete ||
@@ -173,7 +203,7 @@ export function companion(call) {
               JSON.stringify(message) !== JSON.stringify(row.messages[i]),
           )
         ) {
-          Object.assign(row, result, { revision: ++revision });
+          Object.assign(row, result, { caughtUp: Boolean(result.caughtUp), revision: ++revision });
         }
         errors.delete(id);
       })
@@ -192,15 +222,18 @@ export function companion(call) {
     const ordered = [...channels.values()].sort((a, b) => priority(b) - priority(a));
     progress = { checked: 0, total: ordered.length, phase: "recent" };
     for (const row of ordered) {
+      await resolveGroup(row);
       await refresh(row.id);
       progress.checked++;
     }
     const gaps = ordered.filter(
-      (row) => Number(row.last_read) > 0 && Number(row.before) > Number(row.last_read),
+      (row) =>
+        !row.caughtUp && Number(row.last_read) > 0 && Number(row.before) > Number(row.last_read),
     );
     progress = { checked: 0, total: gaps.length, phase: "unread" };
     for (const row of gaps) {
       while (
+        !row.caughtUp &&
         !errors.has(row.id) &&
         channels.get(row.id) === row &&
         Number(row.before) > Number(row.last_read)
@@ -230,6 +263,7 @@ export function companion(call) {
     const current = new Set(rooms.map((room) => room.id));
     for (const id of channels.keys()) {
       if (!current.has(id)) {
+        groupMembers.delete(id);
         channels.delete(id);
         errors.delete(id);
       }
@@ -241,7 +275,11 @@ export function companion(call) {
         complete: false,
         last_read: "0",
       };
-      row.name = users[room.user] || room.name || room.user || room.id;
+      row.group = Boolean(room.is_mpim);
+      if (row.group && room.members?.length) groupMembers.set(room.id, room.members);
+      row.name = row.group
+        ? groupName(groupMembers.get(room.id) ?? [])
+        : users[room.user] || room.name || room.user || room.id;
       row.unreadHint = Boolean(
         room.unread_count_display ||
         room.unread_count ||
@@ -275,7 +313,10 @@ export function companion(call) {
         revision,
         delta,
         ...(delta ? {} : identity),
-        channels: [...channels.values()].filter((row) => !delta || row.revision > since),
+        // Keep Slack's raw cursor private to the sync logic when Slack reports no unread messages.
+        channels: [...channels.values()]
+          .filter((row) => !delta || row.revision > since)
+          .map((row) => (row.caughtUp ? { ...row, last_read: "0", complete: false } : row)),
         progress: progress && { ...progress, retryAt: call.retryAt?.() },
         loading: Boolean(syncing || pending.size),
         errors: [...errors.values()],
@@ -307,7 +348,7 @@ export function companion(call) {
       throw Error("invalid_request");
     if (method === "conversations.mark") {
       const row = channels.get(params.channel);
-      if (!row?.complete || !row.messages.some((m) => m.ts === params.ts))
+      if (!row?.complete || row.caughtUp || !row.messages.some((m) => m.ts === params.ts))
         throw Error("incomplete_history");
       const { channel } = await call("conversations.info", { channel: params.channel });
       if (!channel.last_read) throw Error("missing_cursor");

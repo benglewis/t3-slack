@@ -219,3 +219,74 @@ test("recent pass prioritizes unread channels, then DMs, deferring read pages an
     ["3", "4", "5"],
   );
 });
+
+test("zero display count settles old history and group DMs show the other members", async () => {
+  const calls = [];
+  const dispatch = companion(async (method, params) => {
+    switch (method) {
+      case "auth.test":
+        return { user_id: "U", team_id: "T" };
+      case "users.list":
+        return {
+          members: [
+            { id: "U", name: "Me" },
+            { id: "A", profile: { display_name: "Ada" } },
+            { id: "B", real_name: "Benji" },
+          ],
+        };
+      case "emoji.list":
+        return { emoji: {} };
+      case "users.conversations":
+        return {
+          channels: [
+            { id: "G", is_mpim: true, name: "mpdm-me--ada--benji-1" },
+            { id: "C", name: "general" },
+          ],
+        };
+      case "conversations.members":
+        return { members: ["U", "A", "B"] };
+      case "conversations.info":
+        return {
+          channel: {
+            last_read: "1735689600.000000",
+            unread_count: params.channel === "G" ? 9 : 0,
+            ...(params.channel === "G" ? { unread_count_display: 0 } : {}),
+          },
+        };
+      case "conversations.history":
+        calls.push(params);
+        return { messages: [{ ts: "1740000000.000000", user: "A" }], has_more: !params.latest };
+      default:
+        throw Error("unexpected_request");
+    }
+  });
+  await dispatch("snapshot");
+  await new Promise((resolve) => setImmediate(resolve));
+  const snapshot = await dispatch("snapshot");
+  assert.equal(snapshot.channels[0].name, "Ada, Benji");
+  assert.equal(snapshot.channels[1].name, "general");
+  assert.equal(calls.length, 2);
+  for (const row of snapshot.channels) {
+    assert.equal(row.last_read, "0");
+    assert.equal(row.complete, false);
+    assert.equal(row.messages.length, 1);
+  }
+  await assert.rejects(
+    dispatch("conversations.mark", { channel: "G", ts: "1740000000.000000" }),
+    /incomplete_history/,
+  );
+});
+
+test("older messages with a positive unread count keep their Slack cursor", async () => {
+  const cursor = "1735689600.000000";
+  const row = await history(
+    async (method) =>
+      method === "conversations.info"
+        ? { channel: { last_read: cursor, unread_count_display: 1 } }
+        : { messages: [{ ts: "1740000000.000000", user: "A" }] },
+    "C",
+  );
+  assert.equal(row.last_read, cursor);
+  assert.equal(row.complete, true);
+  assert.ok(!row.caughtUp);
+});
