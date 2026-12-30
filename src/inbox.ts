@@ -96,6 +96,25 @@ export function groupPosts<
   }
   return groups;
 }
+export function roomTimeline<T extends { ts: string; reply_count?: number }>(
+  groups: Iterable<[string, T[]]>,
+  room: string,
+) {
+  const messages: T[] = [];
+  const replies = new Map<string, number>();
+  for (const [key, items] of groups) {
+    if (key === room) {
+      messages.push(...items);
+      continue;
+    }
+    const root = items.find((m) => m.ts === key);
+    if (!root) continue;
+    messages.push(root);
+    replies.set(key, Math.max(root.reply_count ?? 0, items.length - 1));
+  }
+  return { messages: messages.sort((a, b) => a.ts.localeCompare(b.ts)), replies };
+}
+
 export function recentEmoji(previous: string[], name: string) {
   return [name, ...previous.filter((item) => item !== name)].slice(0, 16);
 }

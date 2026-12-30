@@ -87,7 +87,7 @@ test("workspace mentions match at the caret without matching email or existing S
   );
 });
 
-import { groupPosts, recentEmoji } from "./src/inbox.ts";
+import { groupPosts, recentEmoji, roomTimeline } from "./src/inbox.ts";
 test("DMs, group DMs and channels isolate each discussion and group standalone posts", () => {
   const posts = [
     { ts: "1" },
@@ -111,6 +111,22 @@ test("DMs, group DMs and channels isolate each discussion and group standalone p
     assert.deepEqual(
       groups.get("4").map((m) => m.ts),
       ["4"],
+    );
+    const timeline = roomTimeline(groups, room);
+    assert.deepEqual(
+      timeline.messages.map((m) => m.ts),
+      ["1", "2", "4", "5"],
+    );
+    assert.deepEqual(
+      [...timeline.replies],
+      [
+        ["1", 1],
+        ["4", 3],
+      ],
+    );
+    assert.deepEqual(
+      roomTimeline(groupPosts(room, [{ ts: "2", thread_ts: "1" }]), room).messages,
+      [],
     );
     const sending = groupPosts(room, posts, ["2"]);
     assert.deepEqual(

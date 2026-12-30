@@ -77,6 +77,7 @@ interface Props {
   match?: string;
   channel: { id: string; name: string; direct: boolean };
   messages: SlackMessage[];
+  replies?: Map<string, number>;
   viewer: string;
   users: Record<string, string>;
   emoji: Record<string, string>;
@@ -928,6 +929,7 @@ export default function Messages(p: Props) {
             const local = p.pending.find((item) => item.client_msg_id === m.ts);
             const action = markerAction(m.ts, firstUnread);
             const cards = previews(m);
+            const replies = p.replies?.get(m.ts);
             const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
             const rich = m.blocks?.filter((b) => b.type === "rich_text");
             return (
@@ -989,6 +991,20 @@ export default function Messages(p: Props) {
                     </blockquote>
                   );
                 })}
+                {replies !== undefined && (
+                  <button
+                    type="button"
+                    className="mt-1 block cursor-pointer rounded px-1 py-0.5 font-medium text-sky-700 hover:underline dark:text-sky-400"
+                    onClick={() =>
+                      void run(() => p.openThread({ channel, root: m.ts, ts: m.ts }), false)
+                    }
+                  >
+                    {replies
+                      ? replies + " " + (replies === 1 ? "reply" : "replies")
+                      : "View thread"}{" "}
+                    ›
+                  </button>
+                )}
                 {!!m.reactions?.length && (
                   <div className="sl-reactions" role="group" aria-label="Reactions">
                     {m.reactions?.map((r) => (

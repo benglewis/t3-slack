@@ -29,6 +29,7 @@ import {
   mentions,
   visibleUnread,
   groupPosts,
+  roomTimeline,
   destinations,
   interleave,
   filters,
@@ -550,6 +551,14 @@ export function SlackContent({ children }: { children: ReactNode }) {
       : undefined) ?? all.find((r) => r.id === selected);
   const room = !loaded && selected && snapshot?.channels.find((c) => roomId(c.id) === selected);
   const row = loaded ?? (room ? emptyConversation(room) : undefined);
+  const timeline = useMemo(() => {
+    if (!row || row.threadRoot) return;
+    const id = row.channel.id;
+    return roomTimeline<SlackMessage>(
+      all.filter((r) => r.channel.id === id).map((r) => [r.threadRoot ?? id, r.messages]),
+      id,
+    );
+  }, [all, row?.channel.id, row?.threadRoot]);
   useSlackSettle(!!loaded, () => {
     if (row) state.settle(row);
   });
@@ -618,7 +627,8 @@ export function SlackContent({ children }: { children: ReactNode }) {
         }
         match={state.match?.ts}
         channel={row.channel}
-        messages={row.messages}
+        messages={timeline?.messages ?? row.messages}
+        replies={timeline?.replies}
         timestampLinks={state.timestampLinks}
         externalThreads={state.externalThreads}
         openThread={async (ref) => {
@@ -663,9 +673,15 @@ export function SlackContent({ children }: { children: ReactNode }) {
         vips={state.vips}
         toggleVip={state.toggleVip}
         unread={(ts) => reads.unread(row.channel.id, ts)}
-        reminder={(m) => <ReminderButton id={row.id} target={target(row.channel.id, m)} />}
+        reminder={(m) => (
+          <ReminderButton
+            id={timeline?.replies.has(m.ts) ? row.channel.id + ":" + m.ts : row.id}
+            target={target(row.channel.id, m)}
+          />
+        )}
         mark={(ts, value) => {
-          if (value === "unread" && state.isSettled(row)) state.reopen(row);
+          const owner = timeline?.replies.has(ts) ? findMessageRow(all, row.channel.id, ts) : row;
+          if (owner && value === "unread" && state.isSettled(owner)) state.reopen(owner);
           reads.mark(row.channel.id, ts, value);
         }}
       />
