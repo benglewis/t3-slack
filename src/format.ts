@@ -201,3 +201,57 @@ export function slackTarget(url: string) {
     ...(root && /^\d+\.\d{6}$/.test(root) ? { root } : {}),
   };
 }
+
+export const paragraphStyles = {
+  plain: "Normal text",
+  h1: "Heading 1",
+  h2: "Heading 2",
+  h3: "Heading 3",
+  bullet: "Bulleted list",
+  ordered: "Numbered list",
+  quote: "Block quote",
+} as const;
+
+export function formatParagraphs(
+  text: string,
+  range: { start: number; end: number },
+  style: keyof typeof paragraphStyles,
+) {
+  const start = text.slice(0, range.start).lastIndexOf("\n") + 1;
+  const end = text.indexOf("\n", Math.max(range.start, range.end - 1));
+  const stop = end === -1 ? text.length : end;
+  const lines = text.slice(start, stop).split("\n");
+  const unquote = style === "quote" && lines.every((line) => /^> ?/.test(line));
+  const changes: { at: number; before: number; after: number }[] = [];
+  let at = start;
+  const body = lines
+    .map((line, index) => {
+      const prefix = line.match(/^(?:#{1,6}[ \t]+|>[ \t]?|[-+*][ \t]+|\d+[.)][ \t]+)/)?.[0] ?? "";
+      const marker = {
+        plain: "",
+        h1: "# ",
+        h2: "## ",
+        h3: "### ",
+        bullet: "- ",
+        ordered: index + 1 + ". ",
+        quote: unquote ? "" : "> ",
+      }[style];
+      changes.push({ at, before: prefix.length, after: marker.length });
+      at += line.length + 1;
+      return marker + line.slice(prefix.length);
+    })
+    .join("\n");
+  function offset(position: number) {
+    let delta = 0;
+    for (const change of changes) {
+      if (position < change.at) break;
+      delta += change.after - Math.min(change.before, position - change.at);
+    }
+    return position + delta;
+  }
+  return {
+    text: text.slice(0, start) + body + text.slice(stop),
+    range: { start: offset(range.start), end: offset(range.end) },
+    offset,
+  };
+}

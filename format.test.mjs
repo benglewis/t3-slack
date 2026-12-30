@@ -63,3 +63,20 @@ test("Slack links distinguish standalone messages from replies and ignore invali
     root: "1699999999.000001",
   });
 });
+
+import { formatParagraphs } from "./src/format.ts";
+test("paragraph actions preserve mention offsets and exclude the next unselected line", () => {
+  const input = "@Alex\n@Pat\nNext";
+  const quote = formatParagraphs(input, { start: 0, end: 11 }, "quote");
+  assert.equal(quote.text, "> @Alex\n> @Pat\nNext");
+  assert.equal(quote.offset(6), 10);
+  assert.equal(formatParagraphs(quote.text, quote.range, "quote").text, input);
+  assert.equal(
+    formatParagraphs(input, { start: 0, end: 11 }, "ordered").text,
+    "1. @Alex\n2. @Pat\nNext",
+  );
+  assert.equal(formatParagraphs("## Title", { start: 4, end: 4 }, "plain").text, "Title");
+  assert.equal(formatParagraphs("", { start: 0, end: 0 }, "quote").range.start, 2);
+  const heading = formatParagraphs("Title", { start: 0, end: 0 }, "h2");
+  assert.equal(richText(heading.text)[0].elements[0].elements[0].style.bold, true);
+});

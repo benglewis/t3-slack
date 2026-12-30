@@ -17,7 +17,15 @@ import {
 } from "./SlackNative";
 import { useState, useRef, type ReactNode } from "react";
 import data from "emoji-datasource/emoji.json";
-import { slackTarget, richText, markdown, linkLabel, type Part } from "./format";
+import {
+  formatParagraphs,
+  paragraphStyles,
+  slackTarget,
+  richText,
+  markdown,
+  linkLabel,
+  type Part,
+} from "./format";
 import "./messages.css";
 
 import type { DraftStore, Outgoing } from "./Sidebar";
@@ -542,6 +550,18 @@ export default function Messages(p: Props) {
     if (!completion || !input.current) return;
     addMention(id, completion.start, completion.end);
   }
+  function formatLines(style: keyof typeof paragraphStyles) {
+    const editor = input.current;
+    if (!editor || busy) return;
+    const result = formatParagraphs(draft, editor.readSelectionRange(), style);
+    const bindings = bound.current.map((b) => ({ ...b, start: result.offset(b.start) }));
+    editor.requestSelectionRange(result.text, result.range);
+    setDraft(result.text);
+    bound.current = bindings;
+    complete(null);
+    setPicker("");
+    requestAnimationFrame(() => editor.focus());
+  }
   function insert(value: string, after = "") {
     const el = input.current;
     if (!el) return;
@@ -983,6 +1003,34 @@ export default function Messages(p: Props) {
                   onClick={() => pickerRef.current?.click()}
                 />
               )}
+              <Picker
+                label="Paragraph styles"
+                open={picker === "paragraph"}
+                onOpenChange={(open) => setPicker(open ? "paragraph" : "")}
+              >
+                <div className="sl-paragraphs">
+                  {(Object.keys(paragraphStyles) as (keyof typeof paragraphStyles)[]).map(
+                    (style) => (
+                      <button
+                        key={style}
+                        type="button"
+                        data-style={style}
+                        disabled={busy}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => formatLines(style)}
+                      >
+                        {paragraphStyles[style]}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </Picker>
+              <Action
+                label="Block quote"
+                disabled={busy}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => formatLines("quote")}
+              />
               <Action label="Bold" onClick={() => insert("**", "**")} />
               <Action label="Italic" onClick={() => insert("_", "_")} />
               <Action label="Strike" onClick={() => insert("~~", "~~")} />
