@@ -53,13 +53,13 @@
     text-underline-offset: 3px;
   }
   & blockquote {
-    border-left: 3px solid var(--sl-edge);
-    padding-left: 12px;
+    border-inline-start: 3px solid var(--sl-edge);
+    padding-inline-start: 12px;
     margin-block: 8px;
   }
   & ul,
   & ol {
-    padding-left: 1.5em;
+    padding-inline: 1.5em;
     list-style: revert;
   }
   & .sl-emoji {
@@ -534,4 +534,20 @@
 }
 .sl-paragraphs [data-style="quote"] {
   border-inline-start: 3px solid var(--muted-foreground);
+}
+
+.sl-messages [dir],
+.sl-compose .ProseMirror {
+  text-align: start;
+}
+.sl-compose .ProseMirror code {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.sl-mention > button {
+  display: inline;
+  cursor: pointer;
+}
+.sl-mention > button:hover mark {
+  text-decoration: underline;
 }

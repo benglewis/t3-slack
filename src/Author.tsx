@@ -23,6 +23,7 @@ function localTime(zone?: string) {
 }
 export function Author({
   name,
+  mention,
   size,
   id,
   url,
@@ -33,6 +34,7 @@ export function Author({
   emoji,
 }: {
   name: string;
+  mention?: boolean;
   size: number;
   id?: string;
   url?: string;
@@ -44,10 +46,11 @@ export function Author({
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [state, set] = useState<string>();
+  const [interacting, interact] = useState(false);
   const [, tick] = useState(0);
   useEffect(() => {
     const el = ref.current;
-    if (!el || !id) return;
+    if (!el || !id || (mention && !interacting)) return;
     let timer: ReturnType<typeof setInterval> | undefined,
       visible = false;
     function check() {
@@ -77,13 +80,13 @@ export function Author({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [lookup, id]);
+  }, [lookup, id, mention, interacting]);
   const time = localTime(profile?.zone);
   const show = !profile?.expires || profile.expires * 1000 > Date.now();
   const label = (
     <span className="sl-profile">
-      <strong>{name}</strong>
-      {profile?.title && <span>{profile.title}</span>}
+      <strong dir="auto">{name}</strong>
+      {profile?.title && <span dir="auto">{profile.title}</span>}
       {time && <span>{time} local time</span>}
       {state && <span>{state === "active" ? "Active" : "Away"}</span>}
       {show && (profile?.status || profile?.emoji) && (
@@ -93,6 +96,22 @@ export function Author({
       )}
     </span>
   );
+  if (mention)
+    return (
+      <span
+        ref={ref}
+        dir="auto"
+        className="sl-mention"
+        onMouseEnter={() => interact(true)}
+        onMouseLeave={() => interact(false)}
+        onFocus={() => interact(true)}
+        onBlur={() => interact(false)}
+      >
+        <ProfileTrigger label={label} name={name}>
+          <mark>@{name}</mark>
+        </ProfileTrigger>
+      </span>
+    );
   return (
     <span className="sl-author" ref={ref}>
       <ProfileTrigger label={label} name={name}>
@@ -100,7 +119,7 @@ export function Author({
           <Avatar size={size} name={name} url={url} />
           {state && <span aria-label={state} className="sl-presence" data-state={state} />}
         </span>
-        <strong>{name}</strong>
+        <strong dir="auto">{name}</strong>
       </ProfileTrigger>
       {id && (
         <span className="sl-vip">

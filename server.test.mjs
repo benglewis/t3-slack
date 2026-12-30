@@ -768,6 +768,8 @@ test("external users resolve from embedded profiles and deduplicated lookups wit
             profile: {
               real_name: "External " + p.user,
               image_72: "guest-photo",
+              status_text: "Visiting",
+              status_emoji: ":wave:",
               title: "Engineer",
               email: "private",
             },
@@ -789,9 +791,11 @@ test("external users resolve from embedded profiles and deduplicated lookups wit
   assert.equal(update.users.U4, "External U4");
   assert.equal(update.users.W6, "External W6");
   assert.equal(update.avatars.U4, "guest-photo");
+  assert.equal(update.profiles.U3.status, "Visiting");
+  assert.equal(update.profiles.U3.emoji, ":wave:");
   assert.equal(update.profiles.U4.title, "Engineer");
   assert.equal(update.profiles.U4.email, undefined);
   assert.equal((await dispatch("snapshot", { since: update.revision })).users, undefined);
-  assert.deepEqual(lookups.sort(), ["U4", "U5", "W6"]);
+  assert.deepEqual(lookups.sort(), ["U3", "U4", "U5", "W6"]);
   assert.equal(cache.read("directory").identity.users.U4, "External U4");
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { richText, linkLabel, markdown } from "./src/format.ts";
+import { messageLines, richText, linkLabel, markdown } from "./src/format.ts";
 
 test("Markdown preserves nested styles, Slack mentions and emoji without parsing code", () => {
   const [block] = richText("**_Hey_** <@U123> :custom: `<@U123>`");
@@ -79,4 +79,14 @@ test("paragraph actions preserve mention offsets and exclude the next unselected
   assert.equal(formatParagraphs("", { start: 0, end: 0 }, "quote").range.start, 2);
   const heading = formatParagraphs("Title", { start: 0, end: 0 }, "h2");
   assert.equal(richText(heading.text)[0].elements[0].elements[0].style.bold, true);
+});
+
+test("mixed paragraphs preserve blank lines, inline styles and mentions", () => {
+  const mention = { type: "user", user_id: "U1" };
+  const text = { type: "text", text: "שלום hello!\n\nEnglish עברית", style: { bold: true } };
+  assert.deepEqual(messageLines([mention, text]), [
+    [mention, { ...text, text: "שלום hello!" }],
+    [],
+    [{ ...text, text: "English עברית" }],
+  ]);
 });

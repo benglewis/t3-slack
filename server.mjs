@@ -501,10 +501,18 @@ export function companion(
   const guestChanges = new Map();
   let resolving = false,
     nextLookup = 0;
-  function updateGuest(user) {
+  function updateGuest(user, partial = false) {
     if (!memberName(user)) return;
+    const prior = identity.profiles[user.id];
     addMember(identity, user);
-    missing.delete(user.id);
+    const profile = identity.profiles[user.id];
+    profile.external = true;
+    if (!partial) {
+      profile.title ??= prior?.title;
+      profile.zone ??= prior?.zone;
+      profile.checkedAt = now();
+      missing.delete(user.id);
+    }
     guestChanges.set(user.id, ++revision);
     for (const room of channels.values()) {
       if (room.user !== user.id && !groupMembers.get(room.id)?.includes(user.id)) continue;
@@ -521,8 +529,8 @@ export function companion(
         (identity.users[id] && identity.users[id] !== id)
       )
         return;
-      if (profile && memberName({ profile })) updateGuest({ id, profile });
-      else if (!missing.has(id)) missing.set(id, 0);
+      if (profile && memberName({ profile })) updateGuest({ id, profile }, true);
+      if (!missing.has(id)) missing.set(id, 0);
     }
     for (const row of channels.values()) {
       if (scanned.get(row) === (row.revision ?? 0)) continue;
@@ -617,7 +625,16 @@ export function companion(
         profiles: {},
         emoji: emoji.emoji,
       };
-      for (const member of members) addMember(identity, member);
+      for (const member of members) {
+        addMember(identity, member);
+        if (
+          member.is_stranger ||
+          member.is_restricted ||
+          member.is_ultra_restricted ||
+          (member.team_id && member.team_id !== identity.team)
+        )
+          identity.profiles[member.id].external = true;
+      }
       scanned = new WeakMap();
       missing.clear();
       guestChanges.clear();
@@ -831,6 +848,14 @@ export function companion(
       const user = params.user;
       if (!identity || typeof user !== "string" || !Object.hasOwn(identity.users, user))
         throw Error("unknown_user");
+      const profile = identity.profiles[user];
+      if (
+        /^[UW][A-Z0-9]+$/.test(user) &&
+        (profile?.external || (!profile?.zone && !profile?.status && !profile?.emoji)) &&
+        (!profile?.checkedAt || now() - profile.checkedAt >= 300000) &&
+        !missing.has(user)
+      )
+        missing.set(user, 0);
       const previous = presences.get(user);
       if (previous && previous.until > now()) return previous.value;
       checks = checks.filter((at) => at > now() - 60000);

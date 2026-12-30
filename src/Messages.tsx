@@ -24,6 +24,7 @@ import {
   richText,
   markdown,
   linkLabel,
+  messageLines,
   type Part,
 } from "./format";
 import "./messages.css";
@@ -100,7 +101,7 @@ for (const item of data)
 
 function link(url: string | undefined, label?: string) {
   return url && /^https?:\/\//i.test(url) ? (
-    <a href={url} target="_blank" rel="noopener noreferrer">
+    <a dir="auto" href={url} target="_blank" rel="noopener noreferrer">
       {label || linkLabel(url)}
     </a>
   ) : (
@@ -327,6 +328,7 @@ export default function Messages(p: Props) {
     const text = label && label !== url ? label : "View message in " + location;
     return (
       <a
+        dir="auto"
         href={url}
         target="_blank"
         rel="noopener noreferrer"
@@ -404,19 +406,36 @@ export default function Messages(p: Props) {
     }
     return cards;
   }
+  function renderLines(section: Part) {
+    return messageLines(section.elements ?? []).map((line, i) => (
+      <div key={i} dir={i ? "auto" : undefined}>
+        {line.length ? line.map(part) : <br />}
+      </div>
+    ));
+  }
   function part(b: Part, key: number): ReactNode {
-    const body =
-      b.type === "rich_text_preformatted"
-        ? b.elements?.map((e) => e.text).join("")
-        : b.elements?.map(part);
     switch (b.type) {
       case "rich_text":
+        return <div key={key}>{b.elements?.map(part)}</div>;
       case "rich_text_section":
-        return <div key={key}>{body}</div>;
-      case "rich_text_quote":
-        return <blockquote key={key}>{body}</blockquote>;
+      case "rich_text_quote": {
+        const lines = renderLines(b);
+        return b.type === "rich_text_quote" ? (
+          <blockquote key={key} dir="auto">
+            {lines}
+          </blockquote>
+        ) : (
+          <div key={key} dir="auto">
+            {lines}
+          </div>
+        );
+      }
       case "rich_text_preformatted":
-        return <pre key={key}>{body}</pre>;
+        return (
+          <pre dir="ltr" key={key}>
+            {b.elements?.map((e) => e.text).join("")}
+          </pre>
+        );
       case "rich_text_list": {
         const List = b.style === "ordered" ? "ol" : "ul";
         return (
@@ -426,7 +445,9 @@ export default function Messages(p: Props) {
             style={{ marginInlineStart: (b.indent ?? 0) * 16 }}
           >
             {b.elements?.map((e, i) => (
-              <li key={i}>{part(e, i)}</li>
+              <li dir="auto" key={i}>
+                {e.type === "rich_text_section" ? renderLines(e) : part(e, i)}
+              </li>
             ))}
           </List>
         );
@@ -434,26 +455,42 @@ export default function Messages(p: Props) {
     }
     let value: ReactNode = b.text;
     if (b.type === "text" && b.text && !(typeof b.style === "object" && b.style.code)) {
-      value = displayNames(b.text, p.users)
-        .split(/(:[\w+-]+:(?::skin-tone-[2-6]:)?)/g)
-        .map((piece, i) => (i % 2 ? <span key={i}>{emoji(piece.slice(1, -1))}</span> : piece));
+      value = b.text
+        .split(/(<@\w+(?:\|[^>]+)?>|:[\w+-]+:(?::skin-tone-[2-6]:)?)/g)
+        .map((piece, i) => {
+          if (!(i % 2)) return piece;
+          if (piece.startsWith("<@")) return <span key={i}>{fallbackLine(piece)}</span>;
+          return <span key={i}>{emoji(piece.slice(1, -1))}</span>;
+        });
     }
-    if (b.user_id) value = <mark>@{p.users[b.user_id] ?? b.text ?? "Unknown user"}</mark>;
+    if (b.user_id)
+      value = renderAuthor(b.user_id, p.users[b.user_id] ?? b.text ?? "Unknown user", 38, true);
     if (b.channel_id)
-      value = <mark>#{p.channels.find((c) => c.id === b.channel_id)?.name ?? b.channel_id}</mark>;
-    if (b.range) value = <mark>@{b.range}</mark>;
+      value = (
+        <mark dir="auto">
+          #{p.channels.find((c) => c.id === b.channel_id)?.name ?? b.channel_id}
+        </mark>
+      );
+    if (b.range) value = <mark dir="auto">@{b.range}</mark>;
     if (b.url) value = messageLink(b.url, b.text);
     if (b.type === "emoji" && b.name) value = emoji(b.name, b.skin_tone);
     if (typeof b.style === "object") {
       if (b.style.bold) value = <strong>{value}</strong>;
       if (b.style.italic) value = <em>{value}</em>;
       if (b.style.strike) value = <s>{value}</s>;
-      if (b.style.code) value = <code>{value}</code>;
+      if (b.style.code) value = <code dir="ltr">{value}</code>;
     }
     return <span key={key}>{value}</span>;
   }
 
   function fallback(text: string) {
+    return text.split("\n").map((line, i) => (
+      <div key={i} dir="auto">
+        {line ? fallbackLine(line) : <br />}
+      </div>
+    ));
+  }
+  function fallbackLine(text: string) {
     return text.split(/(<[^>]+>|:[\w+-]+:|https?:\/\/[^\s<>]+)/g).map((s, key) => {
       if (s.startsWith("<")) {
         const [id = "", label] = s.slice(1, -1).split("|");
@@ -687,9 +724,10 @@ export default function Messages(p: Props) {
     );
   }
 
-  function renderAuthor(id: string | undefined, name: string, size = 38) {
+  function renderAuthor(id: string | undefined, name: string, size = 38, mention = false) {
     return (
       <Author
+        mention={mention}
         size={size}
         key={id ?? name}
         id={id}

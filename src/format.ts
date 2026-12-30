@@ -16,6 +16,21 @@ export interface Part {
   elements?: Part[];
 }
 
+export function messageLines(parts: Part[]) {
+  const lines: Part[][] = [[]];
+  for (const part of parts) {
+    if (part.type !== "text" || !part.text?.includes("\n")) {
+      lines.at(-1)!.push(part);
+      continue;
+    }
+    part.text.split("\n").forEach((text, i) => {
+      if (i) lines.push([]);
+      if (text) lines.at(-1)!.push({ ...part, text });
+    });
+  }
+  return lines;
+}
+
 export function linkLabel(url: string) {
   try {
     const { hostname, pathname } = new URL(url);

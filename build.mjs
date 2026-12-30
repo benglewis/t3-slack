@@ -185,6 +185,25 @@ function FileMentionNodeView({ node }: NodeViewProps) {`,
   writeFileSync(composer, code);
 }
 
+writeFileSync(resolve(dir, "SlackDirection.ts"), readFileSync("SlackDirection.ts"));
+if (!code.includes('from "./SlackDirection"')) {
+  insert(
+    "const RICH_TEXT_EXTENSIONS = createComposerExtensions(true);",
+    `const RICH_TEXT_EXTENSIONS = createComposerExtensions(true);
+const SLACK_EXTENSIONS = RICH_TEXT_EXTENSIONS.map(extension => extension === ComposerTextDirectionExtension ? SlackDirection : extension);`,
+  );
+  insert(
+    "extensions: richText ? RICH_TEXT_EXTENSIONS",
+    "extensions: props.slackAvatars ? SLACK_EXTENSIONS : richText ? RICH_TEXT_EXTENSIONS",
+  );
+  insert(
+    'caretLineDirection(view.state) === "rtl"',
+    '(props.slackAvatars ? slackCaret(view.state) : caretLineDirection(view.state)) === "rtl"',
+  );
+  insert('class:"sl-bound-mention"', 'class:"sl-bound-mention",dir:"auto"');
+  writeFileSync(composer, 'import {SlackDirection, slackCaret} from "./SlackDirection";\n' + code);
+}
+
 const search = resolve(dir, "settings/settingsSearch.ts");
 code = readFileSync(search, "utf8");
 const linkSettings = [
