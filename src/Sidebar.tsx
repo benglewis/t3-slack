@@ -1,3 +1,4 @@
+import { Avatar } from "./Avatar";
 import { displayNames } from "./mentions";
 import { RateNotice } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
@@ -36,6 +37,7 @@ import { useSnoozes } from "./snoozes";
 import type { Reminder } from "./inbox";
 
 type Channel = {
+  user?: string;
   id: string;
   name: string;
   direct: boolean;
@@ -45,6 +47,8 @@ type Channel = {
   messages: SlackMessage[];
 };
 type Snapshot = {
+  socketMode?: "connected" | "reconnecting" | "off";
+  avatars?: Record<string, string>;
   team: string;
   viewer: string;
   channels: Channel[];
@@ -139,6 +143,7 @@ function useInbox() {
               : previous.channels;
             if (
               channels === previous.channels &&
+              previous.socketMode === next.socketMode &&
               previous.loading === next.loading &&
               JSON.stringify(previous.progress) === JSON.stringify(next.progress) &&
               JSON.stringify(previous.errors) === JSON.stringify(next.errors)
@@ -148,6 +153,7 @@ function useInbox() {
               ...previous,
               channels,
               progress: next.progress,
+              socketMode: next.socketMode,
               loading: next.loading,
               errors: next.errors,
             };
@@ -263,7 +269,10 @@ function useInbox() {
     muted,
     toggleVip,
     update: (p: Preferences) => persist(p, ids),
-    selected,
+    selected:
+      (selected && match?.ts
+        ? findMessageRow(all, selected.split(":")[0], match.ts)?.id
+        : undefined) ?? selected,
     match,
     select,
     api,
@@ -287,6 +296,9 @@ export function SlackContent({ children }: { children: ReactNode }) {
     <SidebarInset>
       <header data-chat-header className="sl-topbar">
         <Action label="Back" onClick={() => select("")} />
+        {row.channel.user && (
+          <Avatar name={row.channel.name} url={snapshot.avatars?.[row.channel.user]} />
+        )}
         <span className="sl-header-title">{row.title}</span>
         <Action
           label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
@@ -310,12 +322,13 @@ export function SlackContent({ children }: { children: ReactNode }) {
             ? state.match.ts
             : "")
         }
-        match={state.match?.id === row.id ? state.match.ts : undefined}
+        match={state.match?.ts}
         channel={row.channel}
         messages={row.messages}
         team={snapshot.team}
         threadRoot={row.threadRoot}
         viewer={snapshot.viewer}
+        avatars={snapshot.avatars}
         users={snapshot.users}
         emoji={snapshot.emoji}
         channels={snapshot.channels}
@@ -570,11 +583,23 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
   }
   const items = all.filter(
     (row) =>
+      (regular || row.id !== selected) &&
       !hidden.has(row.id) &&
       (regular || !older || row.channel.id === older) &&
       matches(row.channel, row.messages),
   );
-  const ranked = items
+  const active = regular
+    ? all.find(
+        (row) =>
+          row.id === selected &&
+          !woke.some(
+            ([id, value]) =>
+              id === row.id || findMessageRow(all, value.channel, value.ts)?.id === row.id,
+          ),
+      )
+    : undefined;
+  const visible = active && !items.includes(active) ? [...items, active] : items;
+  const ranked = visible
     .map((row) => {
       const mention = mentionTarget(row);
       return { row, mention, time: Number(mention?.ts ?? row.latest) * 1000 };
@@ -585,6 +610,13 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       <section className="slack-pane" aria-label={regular ? "Unread Slack" : "Settled Slack"}>
         <div className="slack-controls">
           <button
+            title={
+              snapshot.socketMode === "connected"
+                ? "Slack Socket Mode connected"
+                : snapshot.socketMode === "reconnecting"
+                  ? "Slack Socket Mode reconnecting · polling"
+                  : "Slack · adaptive polling"
+            }
             aria-pressed={setting.visible}
             onClick={() => update({ ...prefs, [pane]: { ...setting, visible: !setting.visible } })}
           >
@@ -661,42 +693,55 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
           time: value.until,
           rows: [<ReminderRow awake key={id} id={id} value={value} />],
         })),
-        ...ranked.slice(0, limit).map(({ row, mention, time }) => ({
-          time,
-          rows: [
-            <ConversationRow
-              key={"slack:" + row.id}
-              active={selected === row.id}
-              settled={!regular}
-              name={row.channel.name}
-              direct={row.channel.direct}
-              muted={muted.has(row.channel.id)}
-              time={new Date(time).toISOString()}
-              preview={
-                regular && (mention || !row.threadRoot)
-                  ? displayNames(
-                      (mention ?? row.messages.findLast((m) => reads.unread(row.channel.id, m.ts)))
-                        ?.text || "Attachment",
-                      snapshot.users,
-                    )
-                  : row.preview
-              }
-              replyCount={
-                row.threadRoot
-                  ? (row.messages[0].reply_count ?? row.messages.length - 1)
-                  : undefined
-              }
-              open={() => {
-                select(row.id, mention?.ts);
-                const root = row.messages[0];
-                if (row.threadRoot && (root.reply_count ?? 0) > row.messages.length - 1)
-                  void loadHistory(row.channel.id, row.threadRoot);
-              }}
-            >
-              <ReminderButton id={row.id} target={target(row.channel.id, row.messages.at(-1)!)} />
-            </ConversationRow>,
-          ],
-        })),
+        ...ranked
+          .filter(({ row }, i) => i < limit || row === active)
+          .map(({ row, mention, time }) => ({
+            time,
+            rows: [
+              <ConversationRow
+                key={"slack:" + row.id}
+                active={selected === row.id}
+                settled={!regular}
+                name={row.channel.name}
+                direct={row.channel.direct}
+                avatar={
+                  row.channel.user ? (
+                    <Avatar
+                      size={18}
+                      name={row.channel.name}
+                      url={snapshot.avatars?.[row.channel.user]}
+                    />
+                  ) : undefined
+                }
+                muted={muted.has(row.channel.id)}
+                time={new Date(time).toISOString()}
+                preview={
+                  regular && (mention || !row.threadRoot)
+                    ? displayNames(
+                        (
+                          mention ??
+                          row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))
+                        )?.text || row.preview,
+                        snapshot.users,
+                      )
+                    : row.preview
+                }
+                replyCount={
+                  row.threadRoot
+                    ? (row.messages[0].reply_count ?? row.messages.length - 1)
+                    : undefined
+                }
+                open={() => {
+                  select(row.id, mention?.ts);
+                  const root = row.messages[0];
+                  if (row.threadRoot && (root.reply_count ?? 0) > row.messages.length - 1)
+                    void loadHistory(row.channel.id, row.threadRoot);
+                }}
+              >
+                <ReminderButton id={row.id} target={target(row.channel.id, row.messages.at(-1)!)} />
+              </ConversationRow>,
+            ],
+          })),
       ])}
       {items.length > limit && (
         <Action label="Show more Slack conversations" onClick={() => more(limit + 24)} />

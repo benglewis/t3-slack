@@ -46,13 +46,20 @@ Paste the printed pairing code into the trusted frontend. Keep the terminal runn
 
 ## Sync behavior
 
-The companion listens on `127.0.0.1:47477` and keeps loaded messages in memory until restart. **Checking conversations** shows progress through joined channels, DMs and group DMs. Known unread activity gets priority, followed by direct conversations. The first pass requests up to 15 recent posts per conversation. **Loading unread history** fills gaps back to Slack’s read cursor. Large unread backlogs can still take time. The sidebar displays Slack’s retry time when rate limited.
+The companion listens on `127.0.0.1:47477` and saves encrypted recent history, read cursors, people and emoji in `~/.local/share/t3-slack/cache`. The encryption key is derived from your Slack user token. Each conversation stores up to 1,000 messages or about 2 MB. Startup verifies your account and membership before restoring recent entries. Entries older than seven days are ignored. To clear cached history, stop the service, remove only that cache directory and restart. **Checking conversations** shows progress through joined channels, DMs and group DMs. Known unread activity gets priority, followed by direct conversations. The first pass requests up to 15 recent posts per conversation. **Loading unread history** fills gaps back to Slack’s read cursor. Large unread backlogs can still take time. The sidebar displays Slack’s retry time when rate limited.
 
 For older messages, expand **Settled**, choose a conversation under **Older history…** and click the history icon. Each click requests up to 50 older posts. Reset the picker to **Older history…** to show all conversations again. DMs also have a history button in the thread header. Opening a read channel post fetches its replies as needed.
 
-Slack can omit new replies from the recent channel feed when their parent post is older. Load the parent and open it to check those replies. Cached replies with unchanged counts and timestamps can miss external edits or reactions until the companion restarts. Failed or incomplete unread ranges block cursor advancement. Manual unread marks stay in the frontend.
+While the frontend is open, the companion checks busy conversations about once a minute and quiet conversations every 3–15 minutes. It fetches updates from the latest cached parent and periodically reconciles recent history. With a live socket, background checks slow to 3–30 minutes. It refreshes membership every 15 minutes and the people and emoji directory hourly. Large workspaces and Slack rate limits can delay these checks. Incomplete ranges block automatic read advancement. Polling can miss edits and replies to older posts.
 
-The companion refreshes membership, users and custom emoji every five minutes while polling. A new recent scan starts at least 30 seconds after the previous scan finishes.
+## Enable Socket Mode
+
+1. In [Slack Apps](https://api.slack.com/apps), open your app and review **App Manifest**. Merge the `settings` section from [manifest.json](manifest.json) into your existing manifest. Preserve your other settings. This enables Socket Mode and user event subscriptions. Use a dedicated app because Socket Mode changes how Slack delivers events. Reinstall if Slack asks.
+2. In **Basic Information → App-Level Tokens**, generate a token with `connections:write`. Keep the `xapp-` token private. Your existing `xoxp-` user token remains required.
+3. From the updated checkout, run `node service.mjs update` once if the companion has not been updated yet. Run `node service.mjs socket` and enter the app token at the hidden prompt. It checks the Slack connection URL, saves the token encrypted under `~/.local/share/t3-slack/socket` and restarts the service. If you replace the user token, repeat this step. For foreground use, set `SLACK_APP_TOKEN` in addition to `SLACK_USER_TOKEN`.
+4. Hover over **Slack** in the sidebar to see the connection status. Changes to a conversation queue it for refresh through your user token. The companion reconnects automatically and polls during outages. Use `node service.mjs socket-off` to remove the saved app token and restart in polling mode. You can revoke the app token in Slack.
+
+See [Slack’s Socket Mode guide](https://docs.slack.dev/apis/events-api/using-socket-mode/). This needs no public inbound endpoint.
 
 ## Image previews, reactions and workspace search
 

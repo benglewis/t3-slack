@@ -1,3 +1,4 @@
+import { vault, openSocket } from "./sync.mjs";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as net from "node:net";
@@ -164,7 +165,7 @@ async function main(action) {
     }
     if (action === "install") secret(cfg, "store");
     else if (!fs.existsSync(file)) throw Error("Run install first.");
-    for (const name of ["service.mjs", "server.mjs", "sessions.mjs"]) {
+    for (const name of ["service.mjs", "server.mjs", "sessions.mjs", "sync.mjs"]) {
       fs.copyFileSync(path.join(import.meta.dirname, name), path.join(dir, name));
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -207,6 +208,25 @@ async function main(action) {
       if (mac) command("launchctl", "list", label);
       else ctl("status", "--no-pager", unit);
       break;
+    case "socket":
+    case "socket-off": {
+      if (!fs.existsSync(file)) throw Error("Run install first.");
+      const store = vault(path.join(dir, "socket"), secret(cfg, "read"));
+      if (action === "socket") {
+        const prompt = spawnSync(
+          "/bin/bash",
+          ["-c", 'IFS= read -rs -p "Slack app-level token: " value && printf "%s" "$value"'],
+          { stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" },
+        );
+        console.error("");
+        if (prompt.status !== 0 || !/^xapp-\S+$/.test(prompt.stdout))
+          throw Error("Expected an xapp- app-level token.");
+        await openSocket(prompt.stdout);
+        store.write("app", prompt.stdout);
+      } else store.remove("app");
+      launch();
+      break;
+    }
     case "token":
       if (!fs.existsSync(file)) throw Error("Run install first.");
       secret(cfg, "store");
@@ -219,12 +239,15 @@ async function main(action) {
         fs.unlinkSync(file);
         if (!mac) ctl("daemon-reload");
       }
+      for (const name of ["cache", "socket"])
+        fs.rmSync(path.join(dir, name), { recursive: true, force: true });
       if (process.argv[3] === "--forget") secret(cfg, "forget");
       for (const name of [
         "keychain",
         "service.mjs",
         "server.mjs",
         "sessions.mjs",
+        "sync.mjs",
         "devices.json",
         "pair.sock",
       ]) {
@@ -233,7 +256,7 @@ async function main(action) {
       break;
     default:
       throw Error(
-        "Usage: node service.mjs install|update|pair|status|stop|restart|token|uninstall [--forget]",
+        "Usage: node service.mjs install|update|pair|status|stop|restart|token|socket|socket-off|uninstall [--forget]",
       );
   }
 }

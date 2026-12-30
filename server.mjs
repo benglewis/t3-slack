@@ -1,3 +1,4 @@
+import { cacheWindow, vault, listen, pollDelay } from "./sync.mjs";
 import { sessions } from "./sessions.mjs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,18 @@ const methods = new Set([
 
 export function slackClient(token, request = fetch) {
   const next = new Map();
+  const queues = new Map();
+  async function pace(method) {
+    if (!["conversations.history", "conversations.replies", "conversations.info"].includes(method))
+      return;
+    const before = queues.get(method) ?? Promise.resolve();
+    const slot = before.then(async () => {
+      while ((next.get(method) ?? 0) > Date.now()) await delay(next.get(method) - Date.now());
+      next.set(method, Date.now() + 1350);
+    });
+    queues.set(method, slot);
+    await slot;
+  }
   const client = async (method, params = {}) => {
     const write = methods.has(method) && method !== "chat.getPermalink";
     const url = new URL("https://slack.com/api/" + method);
@@ -26,8 +39,9 @@ export function slackClient(token, request = fetch) {
     const headers = { Authorization: "Bearer " + token };
     if (write) headers["Content-Type"] = "application/json; charset=utf-8";
     for (let attempt = 0; attempt < 3; attempt++) {
+      await pace(method);
       const remaining = (next.get(method) ?? 0) - Date.now();
-      if (remaining > 0) await delay(remaining);
+      if (remaining > 0 && !queues.has(method)) await delay(remaining);
       const response = await request(url, {
         method: write ? "POST" : "GET",
         headers,
@@ -70,7 +84,7 @@ export function slackClient(token, request = fetch) {
     }
     return { type, bytes: Buffer.concat(chunks) };
   };
-  client.retryAt = () => Math.max(0, ...next.values());
+  client.retryAt = () => Math.max(0, ...[...next.values()].filter((t) => t > Date.now() + 1500));
   return client;
 }
 
@@ -97,7 +111,12 @@ export async function history(call, channel, previous, force = false, mode = "re
   const caughtUp = older
     ? previous.caughtUp
     : (info.unread_count_display ?? info.unread_count) === 0;
+  const anchor =
+    mode === "delta" && !force && (!previous?.caughtUp || caughtUp)
+      ? previous?.messages.findLast((m) => !m.thread_ts || m.thread_ts === m.ts)?.ts
+      : undefined;
   const page = await call("conversations.history", {
+    ...(anchor ? { oldest: anchor, inclusive: true } : {}),
     channel,
     limit: older ? 50 : 15,
     ...(older ? { latest: previous.before } : {}),
@@ -112,11 +131,17 @@ export async function history(call, channel, previous, force = false, mode = "re
     previous?.messages?.filter((m) => !m.thread_ts || m.ts === m.thread_ts).map((m) => m.ts),
   );
   const overlap = !older && more && parents.some((p) => existing.has(p.ts));
-  const before = overlap ? (previous.before ?? "") : more ? edge : "";
+  const incremental = anchor && !more;
+  const before = incremental || overlap ? (previous.before ?? "") : more ? edge : "";
   const messages = new Map();
   for (const m of previous?.messages ?? []) {
     const root = m.thread_ts || m.ts;
-    if (older || (more && Number(root) < Number(edge))) messages.set(m.ts, m);
+    if (
+      older ||
+      (incremental && Number(root) < Number(anchor)) ||
+      (more && Number(root) < Number(edge))
+    )
+      messages.set(m.ts, m);
   }
   const cached = new Map();
   for (const m of previous?.messages ?? []) {
@@ -174,7 +199,62 @@ async function threadReplies(call, channel, ts) {
   );
 }
 
-export function companion(call) {
+export function companion(call, { cache, socket, now = Date.now } = {}) {
+  const checked = new Map(),
+    full = new Map(),
+    dirty = new Map(),
+    written = new Map();
+  let live = false,
+    profileAt = 0,
+    cacheError = false;
+  const flush = () => {
+    if (!cache || !identity) return;
+    try {
+      for (const row of channels.values()) {
+        if (!checked.has(row.id) || written.get(row.id) === (row.revision ?? 0)) continue;
+        const id = row.id;
+        const window = cacheWindow(row);
+        if (!window) cache.remove(id);
+        else cache.write(id, { ...window, checked: checked.get(id), full: full.get(id) });
+        written.set(id, row.revision ?? 0);
+      }
+      cacheError = false;
+    } catch {
+      cacheError = true;
+    }
+  };
+  function event(payload) {
+    if (!identity || payload?.team_id !== identity.team) return;
+    const e = payload.event;
+    if (!e) return;
+    if (["emoji_changed", "user_change"].includes(e.type)) {
+      profileAt = 0;
+      directory = 0;
+      return;
+    }
+    const id = e.channel ?? e.item?.channel;
+    if (!id) return;
+    if (!channels.has(id)) {
+      directory = 0;
+      return;
+    }
+    const msg = e.message ?? e.previous_message ?? e;
+    const ts = e.item?.ts ?? msg.ts;
+    const root = msg.thread_ts ?? channels.get(id).messages.find((m) => m.ts === ts)?.thread_ts;
+    if (e.subtype === "message_deleted" && e.deleted_ts) {
+      const row = channels.get(id);
+      row.messages = row.messages.filter(
+        (m) => m.ts !== e.deleted_ts && m.thread_ts !== e.deleted_ts,
+      );
+      row.complete = false;
+      row.revision = ++revision;
+    }
+    if (!dirty.has(id)) dirty.set(id, new Set());
+    if (root && root !== ts) dirty.get(id).add(root);
+    else if (ts && (e.subtype === "message_changed" || e.item?.ts)) dirty.get(id).add(ts);
+    updated = 0;
+  }
+
   let identity, directory, syncing;
   let updated = 0;
   let progress;
@@ -183,6 +263,11 @@ export function companion(call) {
   const channels = new Map();
   const errors = new Map();
   const groupMembers = new Map();
+  if (socket)
+    socket(event, (connected) => {
+      live = connected;
+      updated = 0;
+    });
 
   function groupName(ids) {
     return (
@@ -243,21 +328,79 @@ export function companion(call) {
     return work;
   }
 
+  async function check(row) {
+    await resolveGroup(row);
+    const roots = dirty.get(row.id);
+    dirty.delete(row.id);
+    const recent = !!roots || !full.has(row.id) || now() - full.get(row.id) >= 1800000;
+    await refresh(row.id, false, recent ? "recent" : "delta");
+    checked.set(row.id, now());
+    if (!errors.has(row.id)) {
+      if (recent) full.set(row.id, now());
+      row.unreadHint =
+        !row.caughtUp &&
+        row.messages.some(
+          (m) => Number(m.ts) > Number(row.last_read) && m.user !== identity.viewer,
+        );
+      for (const root of roots ?? []) {
+        try {
+          const thread = await pages(call, "conversations.replies", "messages", {
+            channel: row.id,
+            ts: root,
+          });
+          if (!thread.some((m) => m.ts === root)) continue;
+          if (channels.get(row.id) !== row) continue;
+          row.messages = [
+            ...row.messages.filter((m) => (m.thread_ts || m.ts) !== root),
+            ...thread,
+          ].sort((a, b) => Number(a.ts) - Number(b.ts));
+          row.revision = ++revision;
+        } catch {
+          row.complete = false;
+          row.revision = ++revision;
+          errors.set(row.id, "thread_refresh_failed");
+        }
+      }
+    }
+  }
   async function sync() {
+    const extra = [];
+    const started = now();
     const priority = (row) => (row.unreadHint ? 2 : 0) + Number(row.direct);
-    const ordered = [...channels.values()].sort((a, b) => priority(b) - priority(a));
+    const ordered = [...channels.values()]
+      .filter(
+        (r) =>
+          dirty.has(r.id) ||
+          !checked.has(r.id) ||
+          now() - checked.get(r.id) >= pollDelay(r, live, now()),
+      )
+      .sort(
+        (a, b) =>
+          Number(dirty.has(b.id)) - Number(dirty.has(a.id)) ||
+          priority(b) - priority(a) ||
+          (checked.get(a.id) ?? 0) - (checked.get(b.id) ?? 0),
+      );
     progress = { checked: 0, total: ordered.length, phase: "recent" };
     for (const row of ordered) {
-      await resolveGroup(row);
-      await refresh(row.id);
+      if (channels.get(row.id) !== row || (!dirty.has(row.id) && checked.get(row.id) >= started))
+        continue;
+      await check(row);
+      const nextId = dirty.keys().next().value;
+      if (nextId && channels.has(nextId) && nextId !== row.id) {
+        const urgent = channels.get(nextId);
+        await check(urgent);
+        if (!ordered.includes(urgent)) extra.push(urgent);
+      }
+      if (progress.checked % 20 === 19) flush();
       progress.checked++;
     }
-    const gaps = ordered.filter(
+    const gaps = [...new Set([...ordered, ...extra])].filter(
       (row) =>
         !row.caughtUp && Number(row.last_read) > 0 && Number(row.before) > Number(row.last_read),
     );
     progress = { checked: 0, total: gaps.length, phase: "unread" };
     for (const row of gaps) {
+      if (dirty.size) break;
       while (
         !row.caughtUp &&
         !errors.has(row.id) &&
@@ -265,30 +408,66 @@ export function companion(call) {
         Number(row.before) > Number(row.last_read)
       ) {
         await refresh(row.id, false, "older");
+        if (dirty.size) break;
       }
       progress.checked++;
     }
+    if (dirty.size)
+      for (const row of gaps)
+        if (Number(row.before) > Number(row.last_read)) checked.delete(row.id);
     progress = undefined;
-    updated = Date.now();
+    flush();
+    updated = dirty.size ? 0 : now();
   }
 
   async function load() {
-    const [auth, members, emoji, rooms] = await Promise.all([
-      call("auth.test"),
-      pages(call, "users.list", "members"),
-      call("emoji.list"),
-      pages(call, "users.conversations", "channels", {
-        types: "public_channel,private_channel,im,mpim",
-        exclude_archived: true,
-      }),
-    ]);
-    const users = Object.fromEntries(
-      members.map((u) => [u.id, u.profile?.display_name || u.real_name || u.name || u.id]),
-    );
-    identity = { viewer: auth.user_id, team: auth.team_id, users, emoji: emoji.emoji };
+    const auth = identity
+      ? { user_id: identity.viewer, team_id: identity.team }
+      : await call("auth.test");
+    const saved = !identity ? cache?.read("directory") : undefined;
+    if (
+      saved?.identity?.team === auth.team_id &&
+      saved.identity.viewer === auth.user_id &&
+      now() - saved.at < 3600000
+    ) {
+      identity = saved.identity;
+      profileAt = saved.at;
+    }
+    const rooms = await pages(call, "users.conversations", "channels", {
+      types: "public_channel,private_channel,im,mpim",
+      exclude_archived: true,
+    });
+    if (!identity || !profileAt || now() - profileAt >= 3600000) {
+      const [members, emoji] = await Promise.all([
+        pages(call, "users.list", "members"),
+        call("emoji.list"),
+      ]);
+      const users = Object.fromEntries(
+        members.map((u) => [u.id, u.profile?.display_name || u.real_name || u.name || u.id]),
+      );
+      const avatars = Object.fromEntries(
+        members
+          .filter((u) => u.profile?.image_48 || u.profile?.image_72)
+          .map((u) => [u.id, u.profile.image_48 || u.profile.image_72]),
+      );
+      identity = { viewer: auth.user_id, team: auth.team_id, users, avatars, emoji: emoji.emoji };
+      profileAt = now();
+      try {
+        cache?.write("directory", { identity, at: profileAt });
+      } catch {
+        cacheError = true;
+      }
+    }
+    const users = identity.users;
     const current = new Set(rooms.map((room) => room.id));
+    try {
+      cache?.prune(["directory", ...current]);
+    } catch {
+      cacheError = true;
+    }
     for (const id of channels.keys()) {
       if (!current.has(id)) {
+        for (const map of [checked, full, dirty, written]) map.delete(id);
         groupMembers.delete(id);
         channels.delete(id);
         errors.delete(id);
@@ -301,6 +480,25 @@ export function companion(call) {
         complete: false,
         last_read: "0",
       };
+      if (!channels.has(room.id)) {
+        const cached = cache?.read(room.id);
+        if (cached && now() - cached.checked < 7 * 86400000) {
+          row.messages = cached.messages;
+          row.before = cached.before;
+          row.last_read = cached.last_read;
+          row.caughtUp = true;
+          if (cached.full) full.set(room.id, cached.full);
+          if (
+            cached.caughtUp &&
+            !room.unread_count_display &&
+            !room.unread_count &&
+            now() - cached.checked < 120000
+          )
+            checked.set(room.id, cached.checked);
+          written.set(room.id, 0);
+        }
+      }
+      row.user = room.is_im ? room.user : undefined;
       row.group = Boolean(room.is_mpim);
       if (row.group && room.members?.length) groupMembers.set(room.id, room.members);
       row.name = row.group
@@ -315,19 +513,19 @@ export function companion(call) {
       channels.set(room.id, row);
     }
     directoryRevision = ++revision;
-    directory = Date.now();
+    directory = now();
   }
 
   let loading;
   return async (method, params = {}) => {
     if (method === "snapshot") {
-      if (!directory || Date.now() - directory > 300000) {
+      if (!directory || now() - directory > 900000) {
         loading ??= load().finally(() => {
           loading = undefined;
         });
         await loading;
       }
-      if (!syncing && Date.now() - updated > 30000) {
+      if (!syncing && (!updated || now() - updated > 15000)) {
         syncing = sync().finally(() => {
           syncing = undefined;
         });
@@ -344,8 +542,9 @@ export function companion(call) {
           .filter((row) => !delta || row.revision > since)
           .map((row) => (row.caughtUp ? { ...row, last_read: "0", complete: false } : row)),
         progress: progress && { ...progress, retryAt: call.retryAt?.() },
-        loading: Boolean(syncing || pending.size),
-        errors: [...errors.values()],
+        loading: Boolean(progress || pending.size),
+        errors: [...errors.values(), ...(cacheError ? ["Local cache unavailable"] : [])],
+        socketMode: socket ? (live ? "connected" : "reconnecting") : "off",
       };
     }
     if (method === "search") {
@@ -515,10 +714,16 @@ export function handler(dispatch, code, registry = sessions(null, code)) {
 
 export function start(token, paired) {
   if (!token?.startsWith("xoxp-")) throw Error("Set SLACK_USER_TOKEN to a Slack user token");
+  const dir = join(homedir(), ".local/share/t3-slack");
+  const appToken = process.env.SLACK_APP_TOKEN || vault(join(dir, "socket"), token).read("app");
+  const cache = vault(join(dir, "cache"), token);
   const code = randomBytes(24).toString("base64url");
   createServer(
     handler(
-      companion(slackClient(token)),
+      companion(slackClient(token), {
+        cache,
+        socket: appToken ? (notify, status) => listen(appToken, notify, status) : undefined,
+      }),
       code,
       sessions(join(homedir(), ".local/share/t3-slack/devices.json"), token),
     ),

@@ -1,3 +1,4 @@
+import { Avatar } from "./Avatar";
 import { Forward } from "./Forward";
 import type { Destination } from "./inbox";
 import { displayNames, editMentions, encodeMentions, matchingUsers, mentionAt } from "./mentions";
@@ -40,6 +41,7 @@ export interface SlackMessage {
 }
 import { recentEmoji } from "./inbox";
 interface Props {
+  avatars?: Record<string, string>;
   team: string;
   threadRoot?: string;
   match?: string;
@@ -225,7 +227,8 @@ export default function Messages(p: Props) {
       cards.set(
         id,
         <blockquote className="sl-forward-card" key={id}>
-          <strong>{author}</strong> · {link(url, (room.direct ? "" : "#") + room.name)}
+          <Avatar name={author} url={p.avatars?.[source.user ?? ""]} /> <strong>{author}</strong> ·{" "}
+          {link(url, (room.direct ? "" : "#") + room.name)}
           <div>{fallback(source.text || source.files?.[0]?.name || "Attachment")}</div>
           <SlackTimestamp createdAt={new Date(Number(source.ts) * 1000).toISOString()} />
         </blockquote>,
@@ -469,7 +472,14 @@ export default function Messages(p: Props) {
                           }
                         }}
                       >
-                        {people ? p.users[id] : emoji(id)}
+                        {people ? (
+                          <>
+                            <Avatar name={p.users[id]} url={p.avatars?.[id]} />
+                            {p.users[id]}
+                          </>
+                        ) : (
+                          emoji(id)
+                        )}
                       </button>
                     ))}
                   </div>
@@ -502,6 +512,7 @@ export default function Messages(p: Props) {
               className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
             >
               <header>
+                <Avatar size={30} name={author} url={p.avatars?.[m.user ?? ""]} />
                 <MessageAuthorHeading>{author}</MessageAuthorHeading>
                 <strong>{author}</strong>
                 {p.unread(m.ts) && <span className="sl-unread">Unread</span>}
@@ -524,7 +535,12 @@ export default function Messages(p: Props) {
                 const author = p.users[a.author_id ?? ""] || a.author_name;
                 return (
                   <blockquote className={ref ? "sl-forward-card" : undefined} key={i}>
-                    {author && <strong>{author} </strong>}
+                    {author && (
+                      <>
+                        <Avatar name={author} url={p.avatars?.[a.author_id ?? ""]} />{" "}
+                        <strong>{author} </strong>
+                      </>
+                    )}
                     {url ? messageLink(url, a.title) : a.title}
                     <div>{fallback(a.text ?? a.fallback ?? "")}</div>
                   </blockquote>
@@ -636,6 +652,7 @@ export default function Messages(p: Props) {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(id)}
               >
+                <Avatar name={p.users[id]} url={p.avatars?.[id]} />
                 {p.users[id]} <span>{id}</span>
               </button>
             ))}

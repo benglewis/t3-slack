@@ -195,6 +195,7 @@ export function ConversationRow({
   name,
   preview,
   direct,
+  avatar,
   muted,
   replyCount,
   active,
@@ -208,7 +209,7 @@ export function ConversationRow({
   const layout = resolveSidebarRowLayout(useClientSettings((s) => s.sidebarRowLayout));
   const Icon = muted ? BellOff : direct ? UserRound : Hash;
   const parts = {
-    projectIcon: <Icon size={14} aria-hidden="true" />,
+    projectIcon: (!muted && avatar) || <Icon size={14} aria-hidden="true" />,
     projectName: (
       <span className="sl-room" dir="auto">
         {name}

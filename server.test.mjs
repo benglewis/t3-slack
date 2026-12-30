@@ -417,3 +417,139 @@ test("remembered device signs requests across restarts, revokes and expires", as
   registry = load();
   assert.equal((await call()).status, 401);
 });
+
+import { vault, receive, pollDelay } from "./sync.mjs";
+import { readdirSync, writeFileSync } from "node:fs";
+test("private cache survives restart, rejects corruption and separates accounts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "side-cache-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = vault(dir, "account-a");
+  store.write("room", { text: "private fixture" });
+  const file = join(dir, readdirSync(dir)[0]);
+  assert.ok(!readFileSync(file).includes("private fixture"));
+  assert.equal(vault(dir, "account-b").read("room"), undefined);
+  assert.equal(vault(dir, "account-a").read("room").text, "private fixture");
+  const bytes = readFileSync(file);
+  bytes[30] ^= 1;
+  writeFileSync(file, bytes);
+  assert.equal(store.read("room"), undefined);
+  store.prune([]);
+  assert.equal(readdirSync(dir).length, 0);
+});
+test("delta history retains earlier messages and never bridges an overflowing page", async () => {
+  const previous = { messages: [{ ts: "1" }, { ts: "2" }], last_read: "1", before: "" };
+  const load = (more) =>
+    history(
+      async (method, p) => {
+        if (method === "conversations.info") return { channel: { last_read: "1" } };
+        assert.equal(p.oldest, "2");
+        assert.equal(p.inclusive, true);
+        return {
+          messages: more ? [{ ts: "9" }, { ts: "8" }] : [{ ts: "3" }, { ts: "2", text: "edited" }],
+          has_more: more,
+        };
+      },
+      "C",
+      previous,
+      false,
+      "delta",
+    );
+  const result = await load(false);
+  assert.deepEqual(
+    result.messages.map((m) => m.ts),
+    ["1", "2", "3"],
+  );
+  assert.equal(result.messages[1].text, "edited");
+  const gap = await load(true);
+  assert.equal(gap.complete, false);
+  assert.equal(gap.before, "8");
+});
+test("socket envelopes are acknowledged, and only the affected channel is refreshed", async () => {
+  let notify;
+  let clock = 1800000000000;
+  const calls = [];
+  const dispatch = companion(
+    async (method, p) => {
+      if (method === "auth.test") return { team_id: "T", user_id: "U" };
+      if (method === "emoji.list") return { emoji: {} };
+      if (method === "users.list") return { members: [] };
+      if (method === "users.conversations") return { channels: [{ id: "C" }, { id: "D" }] };
+      if (method === "conversations.info")
+        return { channel: { last_read: "1", unread_count_display: 0 } };
+      if (method === "conversations.history") {
+        calls.push(p.channel);
+        return { messages: [{ ts: "1" }] };
+      }
+      assert.fail(method);
+    },
+    {
+      now: () => clock,
+      socket: (receiveEvent, status) => {
+        notify = receiveEvent;
+        status(true);
+      },
+    },
+  );
+  const poll = async () => {
+    await dispatch("snapshot");
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await poll();
+  clock += 60000;
+  await poll();
+  assert.deepEqual(calls, ["C", "D"]);
+  const ack = [];
+  const packet = {
+    type: "events_api",
+    envelope_id: "E",
+    payload: { team_id: "T", event: { type: "message", channel: "D", ts: "2" } },
+  };
+  receive({ send: (s) => ack.push(JSON.parse(s)) }, JSON.stringify(packet), notify);
+  notify(packet.payload);
+  await poll();
+  assert.deepEqual(ack, [{ envelope_id: "E" }]);
+  assert.deepEqual(calls, ["C", "D", "D"]);
+  assert.ok(
+    pollDelay({ messages: [] }, false, clock) >
+      pollDelay({ messages: [{ ts: String(clock / 1000) }] }, false, clock),
+  );
+});
+
+import { cacheWindow } from "./sync.mjs";
+test("bounded cache preserves an older history boundary", () => {
+  const messages = Array.from({ length: 1100 }, (_, i) => ({ ts: String(i + 1) }));
+  const result = cacheWindow({ messages, last_read: "1" });
+  assert.equal(result.before, "101");
+  assert.equal(result.messages.length, 1000);
+});
+test("restart uses cached directory and recent quiet rooms only after membership validation", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "side-restart-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cache = vault(dir, "test-account");
+  let rooms = [{ id: "A" }, { id: "B" }],
+    calls = [];
+  const call = async (method, p) => {
+    calls.push(method);
+    if (method === "auth.test") return { user_id: "U", team_id: "T" };
+    if (method === "users.list") return { members: [{ id: "U", profile: { image_48: "avatar" } }] };
+    if (method === "emoji.list") return { emoji: {} };
+    if (method === "users.conversations") return { channels: rooms };
+    if (method === "conversations.info")
+      return { channel: { last_read: "2", unread_count_display: 0 } };
+    if (method === "conversations.history") return { messages: [{ ts: "1", text: p.channel }] };
+    assert.fail(method);
+  };
+  await companion(call, { cache })("snapshot");
+  await new Promise((resolve) => setImmediate(resolve));
+  calls = [];
+  rooms = [{ id: "A" }];
+  const restored = await companion(call, { cache })("snapshot");
+  assert.deepEqual(calls, ["auth.test", "users.conversations"]);
+  assert.deepEqual(
+    restored.channels.map((c) => c.messages[0].text),
+    ["A"],
+  );
+  assert.equal(restored.avatars.U, "avatar");
+  assert.equal(restored.channels[0].complete, false);
+  assert.equal(cache.read("B"), undefined);
+});
