@@ -1,3 +1,4 @@
+import { ImagePreview, AttachmentImage } from "./ImagePreview";
 import { markerAction } from "./readState";
 import { Author, type Profile } from "./Author";
 import { Avatar, mentionAvatar } from "./Avatar";
@@ -141,7 +142,7 @@ function Picture({
       {failed ? (
         link(file.permalink, file.name || "Open image in Slack")
       ) : src ? (
-        <img src={src} alt={file.name || "Slack image"} onError={() => fail(true)} />
+        <ImagePreview src={src} name={file.name || "Slack image"} onError={() => fail(true)} />
       ) : (
         "Loading image…"
       )}
@@ -150,16 +151,9 @@ function Picture({
 }
 
 function Attachment({ file, remove }: { file: File; remove?: () => void }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type)) return;
-    const src = URL.createObjectURL(file);
-    setUrl(src);
-    return () => URL.revokeObjectURL(src);
-  }, [file]);
   return (
     <span className="sl-file">
-      {url && <img src={url} alt="" decoding="async" />}
+      {/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) && <AttachmentImage file={file} />}
       <span title={file.name}>{file.name}</span>
       {remove && <Action label="Remove attachment" onClick={remove} />}
     </span>

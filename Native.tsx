@@ -53,6 +53,7 @@ const icons = {
   Save: Check,
   "Attach files": Paperclip,
   "Remove attachment": X,
+  "Close preview": X,
   "Settle thread": Check,
   "Un-settle thread": Undo2,
   Code,
