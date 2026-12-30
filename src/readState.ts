@@ -80,3 +80,9 @@ export function settleMessages(
   for (const { ts } of messages) next[ts] = "seen";
   return { ...marks, [id]: next };
 }
+
+export function markerAction(ts: string, firstUnread?: string) {
+  if (ts === firstUnread) return "seen";
+  if (firstUnread && after(ts, firstUnread)) return undefined;
+  return "unread";
+}

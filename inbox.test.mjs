@@ -1,27 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inPane, filters } from "./src/inbox.ts";
+import { inPane, filters, keepUnreadActive, isSettledAt } from "./src/inbox.ts";
 
 const parent = { author: "a", mentions: [], unread: false };
 const reply = { author: "b", mentions: ["me"], unread: true };
 const regular = { visible: true, filter: "all" };
 const settled = { visible: true, filter: "dm" };
-function matches(messages, direct, pane, settings) {
-  return inPane({ messages, direct }, pane, settings, "me", new Set(["b"]));
+function matches(messages, direct, pane, settings, isSettled = false) {
+  return inPane({ messages, direct, settled: isSettled }, pane, settings, "me", new Set(["b"]));
 }
 
-test("one unread reply keeps the entire post in the regular pane", () => {
+test("reading the final reply keeps a thread active until explicit settlement", () => {
   const settings = { regular, settled: regular };
   assert.equal(matches([parent, reply], false, "regular", settings), true);
   assert.equal(matches([parent, reply], false, "settled", settings), false);
-  assert.equal(matches([parent, { ...reply, unread: false }], false, "settled", settings), true);
+  const read = [parent, { ...reply, unread: false }];
+  assert.equal(matches(read, false, "regular", settings), true);
+  assert.equal(matches(read, false, "settled", settings), false);
+  assert.equal(matches(read, false, "settled", settings, true), true);
 });
 
 test("pane visibility and filters are independent", () => {
   const settings = { regular: { ...regular, visible: false }, settled };
   assert.equal(matches([reply], true, "regular", settings), false);
-  assert.equal(matches([parent], true, "settled", settings), true);
-  assert.equal(matches([parent], false, "settled", settings), false);
+  assert.equal(matches([parent], true, "settled", settings, true), true);
+  assert.equal(matches([parent], false, "settled", settings, true), false);
 });
 
 test("mentions and VIPs include replies and distinguish DMs from posts", () => {
@@ -155,6 +158,7 @@ test("muted conversations surface only unread direct mentions, including nested 
         direct,
         pane,
         { regular, settled: regular },
+        !list.some((m) => visibleUnread(!m.read, true, mentions(m), "me")),
       );
     }
     assert.equal(check(messages, "regular"), false);
@@ -173,4 +177,17 @@ test("outbox reconciles an early echo or confirmed timestamp only in its destina
   assert.ok(syncedSend({ ...send, client_msg_id: "two", confirmed: "2" }, channels));
   assert.equal(syncedSend({ ...send, channel: "D", confirmed: "1" }, channels), false);
   assert.equal(syncedSend({ ...send, client_msg_id: "two" }, channels), false);
+});
+
+test("initial read history settles once, unread stays active after reading and new activity reopens", () => {
+  const old = { id: "C:1", latest: "10.1" },
+    unread = { id: "D:D", latest: "11.1" };
+  const start = keepUnreadActive({ start: "12", through: {} }, [old, unread], (r) => r === old);
+  const restored = keepUnreadActive(JSON.parse(JSON.stringify(start)), [old, unread], () => true);
+  assert.ok(isSettledAt(restored, old));
+  assert.equal(isSettledAt(restored, unread), false);
+  assert.equal(isSettledAt(restored, { ...old, latest: "12.000001" }), false);
+  const settled = { ...restored, through: { [unread.id]: "15" } };
+  assert.ok(isSettledAt(settled, unread));
+  assert.equal(isSettledAt(settled, { ...unread, latest: "15.000001" }), false);
 });

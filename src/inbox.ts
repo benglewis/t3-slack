@@ -12,12 +12,31 @@ export type Preferences = Record<Pane, { visible: boolean; filter: keyof typeof 
 export interface Activity {
   author: string;
   mentions: readonly string[];
-  unread: boolean;
 }
 
 export interface Conversation {
+  settled: boolean;
   direct: boolean;
   messages: readonly Activity[];
+}
+
+export type Settlement = { start: string; through: Record<string, string> };
+type RowActivity = { id: string; latest: string };
+export function keepUnreadActive<T extends RowActivity>(
+  baseline: Settlement,
+  rows: readonly T[],
+  isRead: (row: T) => boolean,
+) {
+  let through = baseline.through;
+  for (const row of rows) {
+    if (!isSettledAt(baseline, row) || isRead(row)) continue;
+    if (through === baseline.through) through = { ...through };
+    through[row.id] = "0";
+  }
+  return through === baseline.through ? baseline : { ...baseline, through };
+}
+export function isSettledAt(state: Settlement, row: RowActivity) {
+  return Number(state.through[row.id] ?? state.start) >= Number(row.latest);
 }
 
 export function inPane(
@@ -28,8 +47,7 @@ export function inPane(
   vips: ReadonlySet<string>,
 ): boolean {
   const { visible, filter } = preferences[pane];
-  const unread = row.messages.some((message) => message.unread);
-  if (!visible || !row.messages.length || unread !== (pane === "regular")) return false;
+  if (!visible || !row.messages.length || row.settled !== (pane === "settled")) return false;
   switch (filter) {
     case "all":
       return true;

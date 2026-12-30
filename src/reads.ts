@@ -73,9 +73,9 @@ export function useReads(
         current.key === key ? { key, marks: settleMessages(current.marks, id, messages) } : current,
       );
     },
-    markUnread(id: string, ts: string) {
+    mark(id: string, ts: string, value: "seen" | "unread") {
       setAccount((current) =>
-        current.key === key ? { key, marks: updateMark(current.marks, id, ts, "unread") } : current,
+        current.key === key ? { key, marks: updateMark(current.marks, id, ts, value) } : current,
       );
     },
     syncError,

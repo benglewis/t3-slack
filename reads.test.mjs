@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readKey, readPlan, updateMark, settleMessages } from "./src/readState.ts";
+import { markerAction, readKey, readPlan, updateMark, settleMessages } from "./src/readState.ts";
 
 const channel = {
   id: "C",
@@ -68,4 +68,11 @@ test("Slack unread-ignore notices stay settled without hiding replies or manual 
     plan({}, { messages: [{ ...notice, subtype: "bot_message" }] }).unread.get("C").size,
     1,
   );
+});
+
+test("only the first unread marker can advance and earlier messages can move it back", () => {
+  assert.equal(markerAction("10"), "unread");
+  assert.equal(markerAction("10", "10"), "seen");
+  assert.equal(markerAction("10.000001", "10"), undefined);
+  assert.equal(markerAction("9.999999", "10"), "unread");
 });

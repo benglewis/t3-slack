@@ -52,7 +52,8 @@ export const ConversationRow: ComponentType<{
   replyCount?: number;
   settle?: () => void;
   active?: boolean;
-  settled?: boolean;
+  read?: boolean;
+  reopen?: boolean;
   open: () => void;
   disabled?: boolean;
   time?: string;

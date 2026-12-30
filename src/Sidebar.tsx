@@ -32,6 +32,9 @@ import {
   interleave,
   filters,
   inPane,
+  type Settlement,
+  keepUnreadActive,
+  isSettledAt,
   type Pane,
   type Preferences,
 } from "./inbox";
@@ -280,11 +283,49 @@ function useInbox() {
     [saved, key],
   );
   function persist(prefs: Preferences, ids: string[], muted = mutedIds, links = timestampLinks) {
-    const next = { prefs, ids, mutedIds: muted, timestampLinks: links };
+    const next = {
+      prefs,
+      ids,
+      mutedIds: muted,
+      timestampLinks: links,
+    };
     localStorage.setItem(key, JSON.stringify(next));
     save({ ...saved, [key]: next });
   }
   const muted = new Set(mutedIds);
+  type Row = ReturnType<typeof rows>[number];
+  const settlementKey = key + ":settlement.v1";
+
+  const [changes, setChanges] = useState<Record<string, Settlement>>({});
+  const baseline = useMemo<Settlement>(
+    () =>
+      changes[settlementKey] ??
+      JSON.parse(localStorage.getItem(settlementKey) ?? "null") ?? {
+        start: String(Date.now() / 1000),
+        through: {},
+      },
+    [settlementKey, changes],
+  );
+  function isRead(row: Row | undefined) {
+    return !!row && !row.messages.some((m) => reads.unread(row.channel.id, m.ts));
+  }
+  const settlement = keepUnreadActive(baseline, all, isRead);
+  if (settlement !== baseline) setChanges({ ...changes, [settlementKey]: settlement });
+  useEffect(() => {
+    if (snapshot) localStorage.setItem(settlementKey, JSON.stringify(settlement));
+  }, [settlementKey, settlement, !!snapshot]);
+  function isSettled(row: Row) {
+    return isSettledAt(settlement, row);
+  }
+  function changeSettlement(row: Row, settled: boolean) {
+    setChanges({
+      ...changes,
+      [settlementKey]: {
+        ...settlement,
+        through: { ...settlement.through, [row.id]: settled ? row.latest : "0" },
+      },
+    });
+  }
   function toggleMute(id: string) {
     persist(prefs, ids, muted.has(id) ? mutedIds.filter((x) => x !== id) : [...mutedIds, id]);
   }
@@ -357,14 +398,20 @@ function useInbox() {
     snapshot,
     error: error || reads.syncError || snapshot?.errors?.[0],
     reads,
-    isRead: (row: ReturnType<typeof rows>[number] | undefined) =>
-      !!row && !row.messages.some((m) => reads.unread(row.channel.id, m.ts)),
+    isRead,
     all,
     prefs,
     vips,
     timestampLinks,
     setTimestampLinks: (enabled: boolean) => persist(prefs, ids, mutedIds, enabled),
-    settle(row: ReturnType<typeof rows>[number]) {
+    isSettled,
+    reopen: (row: Row) => changeSettlement(row, false),
+    settle(row: Row) {
+      if (isSettled(row) && !reminders.saved[row.id]) {
+        changeSettlement(row, false);
+        return;
+      }
+      changeSettlement(row, true);
       reads.settle(row.channel.id, row.messages);
       for (const [id, value] of Object.entries(reminders.saved)) {
         if ((findMessageRow(all, value.channel, value.ts)?.id ?? id) === row.id)
@@ -427,7 +474,14 @@ export function SlackContent({ children }: { children: ReactNode }) {
             ) : (
               <span className="sl-header-title">{row.title}</span>
             )}
-            <Action label="Settle thread" onClick={() => state.settle(row)} />
+            <Action
+              label={
+                state.isSettled(row) && !state.reminders.saved[row.id]
+                  ? "Un-settle thread"
+                  : "Settle thread"
+              }
+              onClick={() => state.settle(row)}
+            />
             <Action
               label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
               aria-pressed={state.muted.has(row.channel.id)}
@@ -478,7 +532,10 @@ export function SlackContent({ children }: { children: ReactNode }) {
         toggleVip={state.toggleVip}
         unread={(ts) => reads.unread(row.channel.id, ts)}
         reminder={(m) => <ReminderButton id={row.id} target={target(row.channel.id, m)} />}
-        markUnread={(ts) => reads.markUnread(row.channel.id, ts)}
+        mark={(ts, value) => {
+          if (value === "unread" && state.isSettled(row)) state.reopen(row);
+          reads.mark(row.channel.id, ts, value);
+        }}
       />
     </SidebarInset>
   );
@@ -540,7 +597,7 @@ function ReminderRow({
   }
   return (
     <ConversationRow
-      settled={isRead(row)}
+      read={isRead(row)}
       name={room?.name ?? "Slack"}
       direct={!!room?.direct}
       preview={error || displayNames(message?.text || "Open Slack message", snapshot?.users ?? {})}
@@ -623,6 +680,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
     error,
     reads,
     isRead,
+    isSettled,
     all,
     prefs,
     vips,
@@ -678,26 +736,26 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
   const setting = prefs[pane];
   const retry = snapshot.progress?.retryAt;
   const limited = retry && retry > Date.now();
-  function matches(channel: Channel, messages: SlackMessage[], awake = false) {
+  function matches(
+    channel: Channel,
+    messages: SlackMessage[],
+    row?: ReturnType<typeof rows>[number],
+  ) {
+    const activity = messages.map((m) => ({ author: m.user || "", mentions: mentions(m) }));
+    const settled =
+      !!row &&
+      (muted.has(channel.id)
+        ? !activity.some((m, i) =>
+            visibleUnread(
+              reads.unread(channel.id, messages[i].ts),
+              true,
+              m.mentions,
+              snapshot!.viewer,
+            ),
+          )
+        : isSettled(row));
     return inPane(
-      {
-        direct: channel.direct,
-        messages: messages.map((m) => {
-          const ids = mentions(m);
-          return {
-            author: m.user || "",
-            mentions: ids,
-            unread:
-              awake ||
-              visibleUnread(
-                reads.unread(channel.id, m.ts),
-                muted.has(channel.id),
-                ids,
-                snapshot!.viewer,
-              ),
-          };
-        }),
-      },
+      { direct: channel.direct, settled, messages: activity },
       pane,
       prefs,
       snapshot!.viewer,
@@ -714,9 +772,9 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       ? reminders.due.filter(([id, value]) => {
           const row =
             findMessageRow(all, value.channel, value.ts) ?? all.find((row) => row.id === id);
-          if (row) return matches(row.channel, row.messages, true);
+          if (row) return matches(row.channel, row.messages);
           const room = snapshot.channels.find((c) => c.id === value.channel);
-          return setting.filter === "all" || (!!room && matches(room, [{ ts: value.ts }], true));
+          return setting.filter === "all" || (!!room && matches(room, [{ ts: value.ts }]));
         })
       : [];
   function mentionTarget(row: ReturnType<typeof rows>[number]) {
@@ -730,7 +788,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
       (regular || row.id !== selected) &&
       !hidden.has(row.id) &&
       (regular || !older || row.channel.id === older) &&
-      matches(row.channel, row.messages),
+      matches(row.channel, row.messages, row),
   );
   const active = regular
     ? all.find(
@@ -751,7 +809,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
     .sort((a, b) => b.time - a.time);
   return (
     <>
-      <section className="slack-pane" aria-label={regular ? "Unread Slack" : "Settled Slack"}>
+      <section className="slack-pane" aria-label={regular ? "Active Slack" : "Settled Slack"}>
         <div className="slack-controls">
           <button
             title={
@@ -767,7 +825,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
             Slack {setting.visible ? items.length + woke.length : "off"}
           </button>
           <select
-            aria-label={regular ? "Filter unread Slack" : "Filter settled Slack"}
+            aria-label={regular ? "Filter active Slack" : "Filter settled Slack"}
             value={setting.filter}
             onChange={(e) =>
               update({ ...prefs, [pane]: { visible: true, filter: e.target.value } })
@@ -845,8 +903,9 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
               <ConversationRow
                 key={"slack:" + row.id}
                 active={selected === row.id}
-                settle={regular ? () => settle(row) : undefined}
-                settled={isRead(row)}
+                settle={regular || isSettled(row) ? () => settle(row) : undefined}
+                reopen={isSettled(row)}
+                read={isRead(row)}
                 name={row.channel.name}
                 direct={row.channel.direct}
                 avatar={
@@ -1070,7 +1129,7 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
           const room = channels.get(hit.channel)!;
           return (
             <ConversationRow
-              settled={isRead(all.find((row) => row.id === id))}
+              read={isRead(all.find((row) => row.id === id))}
               name={room.name}
               direct={room.direct}
               preview={displayNames(hit.text, snapshot.users)}

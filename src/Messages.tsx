@@ -1,3 +1,4 @@
+import { markerAction } from "./readState";
 import { Author, type Profile } from "./Author";
 import { Avatar, mentionAvatar } from "./Avatar";
 import { Forward } from "./Forward";
@@ -78,7 +79,7 @@ interface Props {
   toggleVip: (id: string) => void;
   unread: (ts: string) => boolean;
   reminder: (message: SlackMessage) => ReactNode;
-  markUnread: (ts: string) => void;
+  mark: (ts: string, value: "seen" | "unread") => void;
 }
 const unicode = (hex: string) =>
   String.fromCodePoint(...hex.split("-").map((s) => parseInt(s, 16)));
@@ -615,6 +616,7 @@ export default function Messages(p: Props) {
       />
     );
   }
+  const firstUnread = p.messages.find((m) => p.unread(m.ts))?.ts;
   return (
     <>
       {p.header(renderAuthor)}
@@ -632,6 +634,7 @@ export default function Messages(p: Props) {
           unread={(ts) => !p.pending.some((item) => item.client_msg_id === ts) && p.unread(ts)}
           renderRow={(m) => {
             const local = p.pending.find((item) => item.client_msg_id === m.ts);
+            const action = markerAction(m.ts, firstUnread);
             const cards = previews(m);
             const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
             const rich = m.blocks?.filter((b) => b.type === "rich_text");
@@ -736,7 +739,17 @@ export default function Messages(p: Props) {
                       />
                     )}
                     {p.reminder(m)}
-                    <Action label="Mark unread" onClick={() => p.markUnread(m.ts)} />
+                    <Action
+                      label={
+                        action === "seen"
+                          ? "Mark read"
+                          : action === "unread"
+                            ? "Mark unread"
+                            : "Earlier unread message"
+                      }
+                      disabled={!action}
+                      onClick={() => action && p.mark(m.ts, action)}
+                    />
                   </div>
                 )}
               </article>

@@ -119,10 +119,10 @@
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
-.sl-thread[data-settled="true"] .sl-title {
+.sl-thread[data-read="true"] .sl-title {
   font-weight: 400;
 }
-.sl-thread[data-settled="true"]:not(:hover, :has(:focus-visible)) .sl-title {
+.sl-thread[data-read="true"]:not(:hover, :has(:focus-visible)) .sl-title {
   color: var(--color-secondary-label, var(--muted-foreground));
 }
 .sl-row-actions {

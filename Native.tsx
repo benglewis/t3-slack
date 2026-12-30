@@ -15,6 +15,8 @@ import {
   Forward,
   Italic,
   Link,
+  Undo2,
+  Mail,
   MailOpen,
   MessageSquareReply,
   Pencil,
@@ -49,11 +51,14 @@ const icons = {
   Schedule: CalendarClock,
   Save: Check,
   "Settle thread": Check,
+  "Un-settle thread": Undo2,
   Code,
   Forward,
   Italic,
   Link,
-  "Mark unread": MailOpen,
+  "Mark unread": Mail,
+  "Mark read": MailOpen,
+  "Earlier unread message": MailOpen,
   "Reply in thread": MessageSquareReply,
   Edit: Pencil,
   Connect: Plug,
@@ -207,7 +212,8 @@ export function ConversationRow({
   replyCount,
   settle,
   active,
-  settled,
+  read,
+  reopen,
   open,
   disabled,
   time,
@@ -252,7 +258,7 @@ export function ConversationRow({
     );
   });
   return (
-    <div className="sl-thread" data-active={active} data-settled={settled}>
+    <div className="sl-thread" data-active={active} data-read={read}>
       <button
         type="button"
         className="sl-open"
@@ -270,18 +276,18 @@ export function ConversationRow({
           {settle && (
             <SharedTooltipTrigger
               side="right"
-              label="Settle thread"
+              label={reopen ? "Un-settle thread" : "Settle thread"}
               render={
                 <button
                   type="button"
-                  aria-label="Settle thread"
+                  aria-label={reopen ? "Un-settle thread" : "Settle thread"}
                   onClick={settle}
                   className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
                 />
               }
             >
-              <Check className="size-3.5" />
-              Settle
+              {reopen ? <Undo2 className="size-3.5" /> : <Check className="size-3.5" />}
+              {reopen ? "Reopen" : "Settle"}
             </SharedTooltipTrigger>
           )}
         </div>
