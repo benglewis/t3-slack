@@ -74,13 +74,11 @@ const sidebar = code;
 const layout = resolve(dir, "AppSidebarLayout.tsx");
 code = readFileSync(layout, "utf8");
 if (!code.includes('from "./SlackInbox.js"')) {
-  insert("<SidebarProvider", "<SlackProvider><SidebarProvider");
-  insert("</SidebarProvider>", "</SidebarProvider></SlackProvider>");
   insert(
     "        {children}\n        <BackgroundThreadAnnouncer",
     "        <SlackContent>{children}</SlackContent>\n        <BackgroundThreadAnnouncer",
   );
-  code = 'import {SlackProvider, SlackContent} from "./SlackInbox.js";\n' + code;
+  code = 'import {SlackContent} from "./SlackInbox.js";\n' + code;
 }
 await build({
   entryPoints: ["Native.tsx"],
@@ -99,10 +97,37 @@ await build({
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
+  'import type {ReactNode} from "react"; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
 );
 writeFileSync(file, sidebar);
-writeFileSync(layout, code);
+writeFileSync(
+  layout,
+  code
+    .replace("<SlackProvider><SidebarProvider", "<SidebarProvider")
+    .replace("</SidebarProvider></SlackProvider>", "</SidebarProvider>")
+    .replace("import {SlackProvider, SlackContent}", "import {SlackContent}"),
+);
+const palette = resolve(dir, "CommandPalette.tsx");
+code = readFileSync(palette, "utf8");
+if (!code.includes("useSlackPalette(")) {
+  insert(
+    "<ComposerHandleContext value={composerHandleRef}>",
+    "<SlackProvider><ComposerHandleContext value={composerHandleRef}>",
+  );
+  insert("</ComposerHandleContext>", "</ComposerHandleContext></SlackProvider>");
+  insert(
+    "  const resultRows = buildCommandPaletteRows(displayedGroups);",
+    `  const slackResults = useSlackPalette(!isBrowsing && !newProjectFlow && !addProjectCloneFlow && !workspaceFolder && !isLinkedThreadSearch ? threadSearchQuery : "");
+ if(slackResults.length){
+ const slackGroup={value:"slack-threads",label:"Slack",items:slackResults.map(item=>({
+ kind:"action" as const,value:"slack:"+item.id,title:item.title,description:item.description,descriptionBelow:true,searchTerms:[],icon:<MessageSquareIcon className={ITEM_ICON_CLASS}/>,keepOpen:item.keepOpen??false,run:item.run
+ }))};
+ displayedGroups = [...displayedGroups,slackGroup];
+ }
+ const resultRows = buildCommandPaletteRows(displayedGroups);`,
+  );
+  writeFileSync(palette, 'import {SlackProvider,useSlackPalette} from "./SlackInbox.js";\n' + code);
+}
 
 const composer = resolve(dir, "ComposerPromptEditorTiptap.tsx");
 code = readFileSync(composer, "utf8");
@@ -135,6 +160,27 @@ if (!code.includes("slackAvatars?")) {
     });
   }, [editor, props.slackAvatars, value]);
   const readSnapshot = () => {`,
+  );
+  writeFileSync(composer, code);
+}
+
+if (!code.includes("const SlackMentionContext =")) {
+  const mentionView = "function ComposerMentionNodeView({ node }: NodeViewProps) {";
+  insert(
+    mentionView,
+    `export const SlackMentionContext = createContext(false);
+
+function ComposerMentionNodeView(props: NodeViewProps) {
+  const slack = use(SlackMentionContext);
+  if (!slack) return <FileMentionNodeView {...props} />;
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <span className="sl-bound-mention" contentEditable={false}>{props.node.attrs.path}</span>
+    </NodeViewWrapper>
+  );
+}
+
+function FileMentionNodeView({ node }: NodeViewProps) {`,
   );
   writeFileSync(composer, code);
 }

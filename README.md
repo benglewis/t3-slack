@@ -48,3 +48,7 @@ Wake times and message identifiers stay in this frontend’s local storage per S
 ### Mute in T3
 
 Use the bell in the conversation header to mute a DM, group DM or entire channel, including its discussions. Only unread direct mentions bring a muted conversation into the main list. Other activity stays in Settled and search. Scheduled snoozes still wake. Use the crossed-out bell to unmute. This preference is local to the current Slack account and device. It leaves Slack notifications and read state unchanged.
+
+### Search from the command palette
+
+Press ⌘K and type a conversation name, sender or message text. Choose a result under **Slack** to jump to the matching message. Choose **Search Slack** to send the query to Slack for older results. Typing alone searches synced messages locally.

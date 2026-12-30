@@ -754,22 +754,21 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
 }
 
 type Hit = { channel: string; ts: string; root: string; text: string };
-export function SlackSearch({ query, clear }: { query: string; clear: () => void }) {
-  const { snapshot, all, api, select, refresh } = useContext(Context)!;
-  const [remote, setRemote] = useState<Hit[]>([]);
-  const [page, setPage] = useState(1);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [limit, setLimit] = useState(8);
-  if (!snapshot) return null;
+function searchRows(
+  snapshot: Snapshot,
+  all: ReturnType<typeof rows>,
+  query: string,
+  remote: Hit[],
+) {
   const term = query.trim().toLowerCase();
   const hits = new Map<string, Hit>();
   for (const row of all) {
     const msg =
       row.messages.findLast(
         (m) =>
-          m.text?.toLowerCase().includes(term) ||
-          snapshot.users[m.user ?? ""]?.toLowerCase().includes(term),
+          displayNames(m.text ?? "", snapshot.users)
+            .toLowerCase()
+            .includes(term) || snapshot.users[m.user ?? ""]?.toLowerCase().includes(term),
       ) ?? (row.title.toLowerCase().includes(term) ? row.messages.at(-1) : undefined);
     if (msg)
       hits.set(row.id, {
@@ -788,6 +787,108 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
       room.id + ":" + (room.direct ? room.id : hit.root);
     if (!hits.has(key)) hits.set(key, hit);
   }
+  return { hits, channels };
+}
+type Inbox = ReturnType<typeof useInbox>;
+async function openHit(
+  room: Channel,
+  id: string,
+  hit: Hit,
+  api: Inbox["api"],
+  refresh: Inbox["refresh"],
+  select: Inbox["select"],
+) {
+  const root = room.messages.find((m) => m.ts === hit.root);
+  if (!room.messages.some((m) => m.ts === hit.ts) || root?.reply_count) {
+    await api("openResult", { channel: room.id, root: hit.root });
+    refresh();
+  }
+  select(id, hit.ts);
+}
+type PaletteResult = {
+  id: string;
+  title: string;
+  description: string;
+  keepOpen?: boolean;
+  run: () => Promise<void>;
+};
+export function useSlackPalette(query: string): PaletteResult[] {
+  const inbox = useContext(Context);
+  const [remote, setRemote] = useState<{
+    query: string;
+    hits: Hit[];
+    more: boolean;
+    page: number;
+    error?: string;
+  }>();
+  const current = remote?.query === query ? remote : undefined;
+  const snapshot = inbox?.snapshot;
+  const matches = useMemo(
+    () =>
+      snapshot && inbox && query.trim()
+        ? searchRows(snapshot, inbox.all, query, current?.hits ?? [])
+        : null,
+    [snapshot, inbox?.all, query, current],
+  );
+  if (!inbox || !snapshot || !matches) return [];
+  const { api, select, refresh } = inbox;
+  const results: PaletteResult[] = Array.from(matches.hits)
+    .slice(0, 40 + (current?.hits.length ?? 0))
+    .map(([id, hit]) => {
+      const room = matches.channels.get(hit.channel)!;
+      return {
+        id,
+        title: (room.direct ? "" : "#") + room.name,
+        description: displayNames(hit.text, snapshot.users),
+        run: () => openHit(room, id, hit, api, refresh, select),
+      };
+    });
+  if (!current || current.more)
+    results.push({
+      id: "remote",
+      title: current?.error ? "Retry Slack search" : current ? "More from Slack" : "Search Slack",
+      description: current?.error ?? "Search older workspace messages",
+      keepOpen: true,
+      run: async () => {
+        const page = (current?.page ?? 0) + 1;
+        try {
+          const result = await api("search", { query, page });
+          setRemote({
+            query,
+            hits: [...(current?.hits ?? []), ...result.matches],
+            more: result.more,
+            page,
+          });
+        } catch (error) {
+          setRemote({
+            query,
+            hits: current?.hits ?? [],
+            page: page - 1,
+            more: true,
+            error: String(error),
+          });
+        }
+      },
+    });
+  if (!results.length && current)
+    results.push({
+      id: "empty",
+      title: "No Slack matches",
+      description: query,
+      keepOpen: true,
+      run: async () => {},
+    });
+  return results;
+}
+export function SlackSearch({ query, clear }: { query: string; clear: () => void }) {
+  const { snapshot, all, api, select, refresh } = useContext(Context)!;
+  const [remote, setRemote] = useState<Hit[]>([]);
+  const [page, setPage] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [limit, setLimit] = useState(8);
+  if (!snapshot) return null;
+  const { hits, channels } = searchRows(snapshot, all, query, remote);
   async function run(task: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -834,12 +935,7 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
               disabled={busy}
               open={() =>
                 void run(async () => {
-                  const root = room.messages.find((m) => m.ts === hit.root);
-                  if (!room.messages.some((m) => m.ts === hit.ts) || root?.reply_count) {
-                    await api("openResult", { channel: room.id, root: hit.root });
-                    refresh();
-                  }
-                  select(id, hit.ts);
+                  await openHit(room, id, hit, api, refresh, select);
                   clear();
                 })
               }

@@ -30,7 +30,7 @@ import {
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { ComposerPromptEditorTiptap } from "./ComposerPromptEditorTiptap";
+import { ComposerPromptEditorTiptap, SlackMentionContext } from "./ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "./composerContextPresentation";
 export { SidebarInset } from "./ui/sidebar";
 export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowParts";
@@ -116,34 +116,36 @@ export function History({ messages, unread, renderRow, match }) {
 export function Editor({ avatars, editorRef, value, disabled, placeholder, change, send }) {
   const [cursor, setCursor] = useState(value.length);
   return (
-    <ComposerPromptEditorTiptap
-      slackAvatars={avatars}
-      editorRef={editorRef}
-      value={value}
-      cursor={Math.min(value.length, cursor)}
-      richTextEnabled
-      contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
-      skills={[]}
-      disabled={disabled}
-      ariaLabel={placeholder}
-      placeholder={placeholder}
-      onPaste={() => {}}
-      onChange={(text, position, expanded) => {
-        setCursor(position);
-        change(text, expanded);
-      }}
-      onCommandKeyDown={(key, event, list) => {
-        if (
-          key !== "Enter" ||
-          event.shiftKey ||
-          event.isComposing ||
-          (list && !event.metaKey && !event.ctrlKey)
-        )
-          return false;
-        if (!disabled && value.trim()) send();
-        return true;
-      }}
-    />
+    <SlackMentionContext.Provider value={true}>
+      <ComposerPromptEditorTiptap
+        slackAvatars={avatars}
+        editorRef={editorRef}
+        value={value}
+        cursor={Math.min(value.length, cursor)}
+        richTextEnabled
+        contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
+        skills={[]}
+        disabled={disabled}
+        ariaLabel={placeholder}
+        placeholder={placeholder}
+        onPaste={() => {}}
+        onChange={(text, position, expanded) => {
+          setCursor(position);
+          change(text, expanded);
+        }}
+        onCommandKeyDown={(key, event, list) => {
+          if (
+            key !== "Enter" ||
+            event.shiftKey ||
+            event.isComposing ||
+            (list && !event.metaKey && !event.ctrlKey)
+          )
+            return false;
+          if (!disabled && value.trim()) send();
+          return true;
+        }}
+      />
+    </SlackMentionContext.Provider>
   );
 }
 
