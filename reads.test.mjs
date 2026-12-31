@@ -87,3 +87,26 @@ test("a thread read cursor excludes already-read replies while preserving manual
   assert.deepEqual([...plan({}, { messages }).unread.get("C")], ["10", "13"]);
   assert.ok(plan({ 12: "unread" }, { messages }).unread.get("C").has("12"));
 });
+
+import { sidebarPreview } from "./src/mentions.ts";
+test("own posts and replies ignore stale unread marks, keeping incoming replies visible", () => {
+  const messages = [
+    { ts: "10", user: "U", text: "My post" },
+    { ts: "11", user: "V", thread_ts: "10", text: "Their reply" },
+    { ts: "12", user: "U", thread_ts: "10", text: "My reply" },
+  ];
+  const row = { threadRoot: "10", messages, preview: "My post" };
+  for (const direct of [false, true]) {
+    const marks = { 10: "unread", 12: "unread" };
+    const result = plan(marks, { direct, messages });
+    const unread = result.unread.get("C");
+    assert.deepEqual([...unread], ["11"]);
+    assert.equal(
+      sidebarPreview(row, { viewer: "U", users: {} }, (ts) => unread.has(ts)),
+      "Their reply",
+    );
+    assert.equal(result.advance.size, 0);
+    assert.equal(plan(marks, { direct, messages, last_read: "0" }).unread.get("C").size, 0);
+    assert.equal(plan({ ...marks, 11: "seen" }, { direct, messages }).unread.get("C").size, 0);
+  }
+});

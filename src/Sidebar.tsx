@@ -1,6 +1,12 @@
 import type { Profile } from "./Author";
 import { Avatar } from "./Avatar";
-import { previewText, matchingUsers, conversationHits, type ConversationHit } from "./mentions";
+import {
+  sidebarPreview,
+  previewText,
+  matchingUsers,
+  conversationHits,
+  type ConversationHit,
+} from "./mentions";
 import { messageLinkKind } from "./inbox";
 import { MessageLinkRouter, RateNotice } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
@@ -1318,13 +1324,12 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                 muted={muted.has(row.channel.id)}
                 time={new Date(time).toISOString()}
                 preview={
-                  regular && !row.threadRoot
-                    ? previewText(
-                        (
-                          mention ??
-                          row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))
-                        )?.text || row.preview,
-                        snapshot.users,
+                  regular
+                    ? sidebarPreview(
+                        row,
+                        snapshot,
+                        (ts) => reads.unread(row.channel.id, ts),
+                        mention,
                       )
                     : row.preview
                 }

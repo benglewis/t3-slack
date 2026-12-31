@@ -105,3 +105,15 @@ export function conversationHits(
   }
   return [...found.values()].sort((a, b) => Number(b.ts) - Number(a.ts));
 }
+
+type PreviewMessage = { ts: string; user?: string; text?: string };
+export function sidebarPreview(
+  row: { messages: readonly PreviewMessage[]; preview: string; threadRoot?: string },
+  snapshot: { viewer: string; users: Record<string, string> },
+  unread: (ts: string) => boolean,
+  mention?: PreviewMessage,
+) {
+  if (row.threadRoot && row.messages[0]?.user !== snapshot.viewer) return row.preview;
+  const message = mention ?? row.messages.findLast((m) => unread(m.ts));
+  return message ? previewText(message.text || "Attachment", snapshot.users) : row.preview;
+}

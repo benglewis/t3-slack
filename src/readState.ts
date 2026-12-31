@@ -53,12 +53,12 @@ export function readPlan(snapshot: Snapshot | null, marks: Marks) {
     for (const m of messages) if (m.last_read) threadReads.set(m.ts, m.last_read);
     const candidates = messages.filter(
       ({ user, ts, subtype, thread_ts }) =>
-        marks[id]?.[ts] === "unread" ||
-        (known &&
-          !subtype?.endsWith("_unread_ignore") &&
-          user !== snapshot?.viewer &&
-          after(ts, last_read) &&
-          (!thread_ts || ts === thread_ts || after(ts, threadReads.get(thread_ts) ?? "0"))),
+        user !== snapshot?.viewer &&
+        (marks[id]?.[ts] === "unread" ||
+          (known &&
+            !subtype?.endsWith("_unread_ignore") &&
+            after(ts, last_read) &&
+            (!thread_ts || ts === thread_ts || after(ts, threadReads.get(thread_ts) ?? "0")))),
     );
     for (const message of candidates) {
       if (marks[id]?.[message.ts] !== "seen") {

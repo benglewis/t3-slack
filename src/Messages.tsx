@@ -1141,17 +1141,19 @@ export default function Messages(p: Props) {
                       </>
                     )}
                     {p.reminder(m)}
-                    <Action
-                      label={
-                        action === "seen"
-                          ? "Mark read"
-                          : action === "unread"
-                            ? "Mark unread"
-                            : "Earlier unread message"
-                      }
-                      disabled={!action}
-                      onClick={() => action && p.mark(m.ts, action)}
-                    />
+                    {m.user !== p.viewer && (
+                      <Action
+                        label={
+                          action === "seen"
+                            ? "Mark read"
+                            : action === "unread"
+                              ? "Mark unread"
+                              : "Earlier unread message"
+                        }
+                        disabled={!action}
+                        onClick={() => action && p.mark(m.ts, action)}
+                      />
+                    )}
                   </div>
                 )}
               </article>
