@@ -528,17 +528,32 @@ export function LinearPreview({ url, children }) {
 }
 
 import { useCommandPaletteStore } from "../commandPaletteStore";
+let previewScrolling = false;
 let openPickers = 0;
 const listeners = new Set<() => void>();
 export function overlayOpen() {
-  return openPickers > 0 || useCommandPaletteStore.getState().open;
+  return previewScrolling || openPickers > 0 || useCommandPaletteStore.getState().open;
 }
 export function onOverlayClose(flush) {
   listeners.add(flush);
+  let idle;
+  function onScroll(event) {
+    if (!event.target?.closest?.("#file-preview-dialog")) return;
+    previewScrolling = true;
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      previewScrolling = false;
+      if (!overlayOpen()) flush();
+    }, 180);
+  }
+  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
   const unsubscribe = useCommandPaletteStore.subscribe((next, previous) => {
-    if (previous.open && !next.open && !openPickers) flush();
+    if (previous.open && !next.open && !overlayOpen()) flush();
   });
   return () => {
+    document.removeEventListener("scroll", onScroll, true);
+    clearTimeout(idle);
+    previewScrolling = false;
     listeners.delete(flush);
     unsubscribe();
   };

@@ -246,6 +246,14 @@ if (!code.includes("SlackTransferContext")) {
   );
 }
 
+const previewPanel = resolve(dir, "files/FilePreviewPanel.tsx");
+code = readFileSync(previewPanel, "utf8");
+if (!code.includes("overscrollSize: 1600,")) {
+  insert("overscrollSize: 600,", "overscrollSize: 1600,");
+  insert("intersectionObserverMargin: 1200,", "intersectionObserverMargin: 2400,");
+  writeFileSync(previewPanel, code);
+}
+
 const composer = resolve(dir, "ComposerPromptEditorTiptap.tsx");
 code = readFileSync(composer, "utf8");
 if (!code.includes("slackAvatars?")) {

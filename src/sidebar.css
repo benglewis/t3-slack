@@ -204,3 +204,17 @@
   inset: var(--workspace-topbar-height, 48px) 0 auto;
   z-index: 40;
 }
+
+#file-preview-dialog {
+  --glass-backdrop-filter: none;
+  background-color: var(--popover);
+  isolation: isolate;
+}
+[data-slot="dialog-backdrop"]:has(~ [data-slot="dialog-viewport"] #file-preview-dialog) {
+  --glass-backdrop-filter: none;
+}
+#file-preview-dialog .file-preview-virtualizer {
+  background-color: var(--code-background, var(--popover));
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
