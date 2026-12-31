@@ -1,6 +1,33 @@
 import { marked, type Token } from "marked";
 
-export interface Part {
+interface Task {
+  title?: string;
+  status?: string;
+  details?: string;
+}
+export function agentTasks(blocks: Part[] = []) {
+  return blocks.flatMap((block) => {
+    const tasks =
+      block.type === "plan" && Array.isArray(block.tasks)
+        ? block.tasks
+        : block.type === "task_card"
+          ? [block]
+          : [];
+    return tasks.flatMap((task) =>
+      typeof task?.title === "string" && typeof task.status === "string"
+        ? [
+            {
+              title: task.title,
+              status: task.status.replaceAll("_", " "),
+              details: typeof task.details === "string" ? task.details : "",
+            },
+          ]
+        : [],
+    );
+  });
+}
+export interface Part extends Task {
+  tasks?: Task[];
   type: string;
   text?: string;
   url?: string;

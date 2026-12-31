@@ -142,6 +142,40 @@ async function pages(call, method, key, params = {}) {
   return values;
 }
 
+function visibleMessage(m) {
+  return m.subtype !== "tombstone" && m.subtype !== "message_deleted";
+}
+
+export function reconcileReplies(messages, root, oldest, page) {
+  const merged = new Map(
+    messages
+      .filter(
+        (m) => m.thread_ts !== root || m.ts === root || (oldest && Number(m.ts) <= Number(oldest)),
+      )
+      .map((m) => [m.ts, m]),
+  );
+  for (const m of page) {
+    if (m.ts !== root && m.thread_ts !== root) continue;
+    if (visibleMessage(m)) merged.set(m.ts, m);
+    else merged.delete(m.ts);
+  }
+  return [...merged.values()].sort((a, b) => Number(a.ts) - Number(b.ts));
+}
+
+function removeMessage(row, ts) {
+  const message = row.messages.find((m) => m.ts === ts);
+  if (!message) return;
+  row.messages = row.messages.filter((m) => m.ts !== ts);
+  const parent = row.messages.find((m) => m.ts === message.thread_ts);
+  if (parent) {
+    parent.reply_count = Math.max(0, (parent.reply_count ?? 1) - 1);
+    if (parent.latest_reply === ts)
+      parent.latest_reply = row.messages.findLast(
+        (m) => m.thread_ts === parent.ts && m.ts !== parent.ts,
+      )?.ts;
+  }
+}
+
 export async function history(call, channel, previous, force = false, mode = "recent") {
   const older = mode === "older";
   const info = older ? previous : (await call("conversations.info", { channel })).channel;
@@ -229,7 +263,9 @@ export async function history(call, channel, previous, force = false, mode = "re
     ...(caughtUp ? { caughtUp: true } : {}),
     last_read,
     complete,
-    messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)),
+    messages: [...messages.values()]
+      .filter(visibleMessage)
+      .sort((a, b) => Number(a.ts) - Number(b.ts)),
   };
 }
 
@@ -325,7 +361,7 @@ export function companion(
       return;
     }
     const msg = e.message ?? e.previous_message ?? e;
-    const ts = e.item?.ts ?? msg.ts;
+    const ts = e.deleted_ts ?? e.item?.ts ?? msg.ts;
     const root = msg.thread_ts ?? channels.get(id).messages.find((m) => m.ts === ts)?.thread_ts;
     if (e.subtype === "message_changed" && e.message?.edited?.ts && ts) {
       const row = channels.get(id);
@@ -339,7 +375,7 @@ export function companion(
     }
     if (e.subtype === "message_deleted" && e.deleted_ts) {
       const row = channels.get(id);
-      row.messages = row.messages.filter((m) => m.ts !== e.deleted_ts);
+      removeMessage(row, e.deleted_ts);
       row.complete = false;
       row.revision = ++revision;
     }
@@ -395,20 +431,14 @@ export function companion(
     // Revisit edits within the same API page budget on frequent polls.
     const oldest =
       !reopening && cached.length === parent.reply_count ? cached.at(-101)?.ts : undefined;
+    const original = row.messages;
     const replies = await pages(call, "conversations.replies", "messages", {
       channel: row.id,
       ts: root,
       ...(oldest ? { oldest } : {}),
     });
-    if (channels.get(row.id) !== row || !row.messages.includes(parent)) return;
-    const fresh = replies.filter((m) => m.ts !== root && m.thread_ts === root);
-    const nextParent = replies.find((m) => m.ts === root);
-    if (!fresh.length && (!nextParent || JSON.stringify(nextParent) === JSON.stringify(parent)))
-      return;
-    const merged = new Map(row.messages.map((m) => [m.ts, m]));
-    if (nextParent) merged.set(root, nextParent);
-    for (const m of fresh) merged.set(m.ts, m);
-    const messages = [...merged.values()].sort((a, b) => Number(a.ts) - Number(b.ts));
+    if (channels.get(row.id) !== row || row.messages !== original) return;
+    const messages = reconcileReplies(row.messages, root, oldest, replies);
     if (JSON.stringify(messages) === JSON.stringify(row.messages)) return;
     row.messages = messages;
     row.complete = false;
@@ -504,7 +534,7 @@ export function companion(
           if (channels.get(row.id) !== row) continue;
           row.messages = [
             ...row.messages.filter((m) => (m.thread_ts || m.ts) !== root),
-            ...thread,
+            ...thread.filter(visibleMessage),
           ].sort((a, b) => Number(a.ts) - Number(b.ts));
           row.revision = ++revision;
         } catch {
@@ -1086,9 +1116,7 @@ export function companion(
         ts: params.root,
       });
       if (!replies.some((m) => m.ts === params.root)) throw Error("unknown_thread");
-      const merged = new Map(row.messages.map((m) => [m.ts, m]));
-      for (const message of replies) merged.set(message.ts, message);
-      row.messages = [...merged.values()].sort((a, b) => Number(a.ts) - Number(b.ts));
+      row.messages = reconcileReplies(row.messages, params.root, undefined, replies);
       row.revision = ++revision;
       return { ok: true };
     }
@@ -1107,11 +1135,7 @@ export function companion(
       } else {
         const parent = row.messages.find((m) => m.ts === params.ts);
         if (!parent?.reply_count) throw Error("unknown_thread");
-        const replies = await threadReplies(call, row.id, parent.ts);
-        const merged = new Map(row.messages.map((m) => [m.ts, m]));
-        for (const reply of replies) merged.set(reply.ts, reply);
-        row.messages = [...merged.values()].sort((a, b) => Number(a.ts) - Number(b.ts));
-        row.revision = ++revision;
+        await refreshReplies(row, parent.ts, true);
       }
       return { ok: true };
     }
@@ -1150,17 +1174,7 @@ export function companion(
       );
       if (!result.ok) return result;
       if (deleting) {
-        row.messages = row.messages.filter((m) => m.ts !== target.ts);
-        const parent = row.messages.find((m) => m.ts === message.thread_ts);
-        if (parent) {
-          parent.reply_count = Math.max(0, (parent.reply_count ?? 1) - 1);
-          if (parent.latest_reply === target.ts)
-            parent.latest_reply = row.messages
-              .filter((m) => m.thread_ts === parent.ts && m.ts !== parent.ts)
-              .map((m) => m.ts)
-              .sort()
-              .at(-1);
-        }
+        removeMessage(row, target.ts);
       } else {
         const current = row.messages.find((m) => m.ts === target.ts);
         if (current)

@@ -4,6 +4,7 @@ import {
   forwardMessage,
   quoteMessage,
   messageButtons,
+  agentTasks,
   messageLines,
   richText,
   linkLabel,
@@ -259,4 +260,17 @@ test("ticket previews preserve Slack attachment fields and Block Kit metadata", 
   assert.equal(pr.heading, "org/repo#12 · Fix sync");
   assert.deepEqual(pr.fields, [["State", "Merged"]]);
   assert.equal(ticketPreview({ title_link: "https://example.org/issues/12" }), undefined);
+});
+
+test("Slack agent task and plan status updates", () => {
+  assert.deepEqual(
+    agentTasks([
+      { type: "task_card", title: "Checking", status: "in_progress" },
+      { type: "plan", tasks: [{ title: "Reading", status: "complete", details: "Done" }] },
+    ]),
+    [
+      { title: "Checking", status: "in progress", details: "" },
+      { title: "Reading", status: "complete", details: "Done" },
+    ],
+  );
 });

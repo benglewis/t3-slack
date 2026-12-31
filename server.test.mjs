@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { companion, handler, history, slackClient } from "./server.mjs";
+import { companion, handler, history, slackClient, reconcileReplies } from "./server.mjs";
 
 test("pages history and nested replies, deduplicates broadcasts and reuses unchanged threads", async () => {
   const parent = { ts: "1", reply_count: 2, latest_reply: "3" };
@@ -1136,4 +1136,20 @@ test("opening a one-person DM reuses it and sends no message", async () => {
   const next = await dispatch("snapshot", { since: first.revision });
   assert.equal(next.delta, false);
   assert.equal(next.channels[0].user, "U2");
+});
+
+test("focused refresh removes missing replies only in the fetched interval", () => {
+  const root = { ts: "1", reply_count: 3 };
+  const cached = [root, ...["2", "3", "4"].map((ts) => ({ ts, thread_ts: "1" })), { ts: "5" }];
+  const ids = (page) => page.map((m) => m.ts);
+  assert.deepEqual(
+    ids(
+      reconcileReplies(cached, "1", "2", [root, { ts: "4", thread_ts: "1", subtype: "tombstone" }]),
+    ),
+    ["1", "2", "5"],
+  );
+  assert.deepEqual(ids(reconcileReplies(cached, "1", undefined, [{ ts: "1", reply_count: 0 }])), [
+    "1",
+    "5",
+  ]);
 });

@@ -42,6 +42,7 @@ import {
   type PreviewSource,
   messageLines,
   messageButtons,
+  agentTasks,
   type Part,
 } from "./format";
 import "./messages.css";
@@ -349,21 +350,34 @@ export default function Messages(p: Props) {
   }
   function buttons(source: { blocks?: Part[]; actions?: unknown[] }, ts: string) {
     const items = messageButtons(source);
-    if (!items.length) return null;
+    const tasks = agentTasks(source.blocks);
+    if (!items.length && !tasks.length) return null;
     return (
-      <div className="sl-block-actions">
-        {items.map(({ label, url, style }, i) =>
-          url ? (
-            <a key={i} data-style={style} href={url} target="_blank" rel="noopener noreferrer">
-              {label}
-            </a>
-          ) : (
-            <button type="button" key={i} onClick={() => void openSlack(channel, ts)}>
-              {label} · Open in Slack
-            </button>
-          ),
+      <>
+        {!!tasks.length && (
+          <div role="status" className="grid gap-1 py-1">
+            {tasks.map((task, i) => (
+              <div key={i} dir="auto">
+                <strong>{task.title}</strong> · <span className="capitalize">{task.status}</span>
+                {task.details && <div>{fallback(task.details)}</div>}
+              </div>
+            ))}
+          </div>
         )}
-      </div>
+        <div className="sl-block-actions">
+          {items.map(({ label, url, style }, i) =>
+            url ? (
+              <a key={i} data-style={style} href={url} target="_blank" rel="noopener noreferrer">
+                {label}
+              </a>
+            ) : (
+              <button type="button" key={i} onClick={() => void openSlack(channel, ts)}>
+                {label} · Open in Slack
+              </button>
+            ),
+          )}
+        </div>
+      </>
     );
   }
   function timestamp(room: string, ts: string) {
