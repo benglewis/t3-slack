@@ -115,7 +115,7 @@ await build({
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function SlackForward(props:{text:string}):ReactNode; export function useSlackLinkSettings():{linear:boolean;setLinear:(enabled:boolean)=>void;external:boolean;setExternal:((enabled:boolean)=>void)|undefined;connected:boolean;enabled:boolean;setEnabled:((enabled:boolean)=>void)|undefined}; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
+  'import type {ReactNode} from "react"; export function SlackForward(props:{text:string}):ReactNode; export function useSlackLinkSettings():{linear:boolean;setLinear:(enabled:boolean)=>void;external:boolean;setExternal:((enabled:boolean)=>void)|undefined;connected:boolean;enabled:boolean;setEnabled:((enabled:boolean)=>void)|undefined}; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function appendSlackPrompt(previous:string,forward:string):string; export function SlackProvider(props:{children:ReactNode;pickSession:(prompt:string,leave:()=>void)=>void}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
 );
 writeFileSync(file, sidebar);
 writeFileSync(
@@ -145,6 +145,103 @@ if (!code.includes("useSlackPalette(")) {
  const resultRows = buildCommandPaletteRows(displayedGroups);`,
   );
   writeFileSync(palette, 'import {SlackProvider,useSlackPalette} from "./SlackInbox.js";\n' + code);
+}
+
+code = readFileSync(palette, "utf8");
+if (!code.includes("SlackTransferContext")) {
+  const command = "export function CommandPalette({ children }: { children: ReactNode }) {";
+  insert(
+    command,
+    `type SlackTransfer={prompt:string;leave:()=>void;session:number};
+ const SlackTransferContext=createSlackContext<SlackTransfer|null>(null);
+ ` + command,
+  );
+  const state = "  const state = useCommandPaletteStore();";
+  insert(
+    state,
+    state +
+      `
+ const [transfer,setTransfer]=useState<SlackTransfer|null>(null);
+ if(transfer && (!state.open || state.session!==transfer.session))setTransfer(null);
+ function pickSession(prompt:string,leave:()=>void){
+   dispatchCommandPalette({_tag:"SetOpen",open:true});
+   setTransfer({session:useCommandPaletteStore.getState().session,prompt,leave});
+ }`,
+  );
+  insert(
+    "<SlackProvider><ComposerHandleContext",
+    "<SlackProvider pickSession={pickSession}><SlackTransferContext.Provider value={transfer}><ComposerHandleContext",
+  );
+  insert(
+    "</ComposerHandleContext></SlackProvider>",
+    "</ComposerHandleContext></SlackTransferContext.Provider></SlackProvider>",
+  );
+  const dialog = "function OpenCommandPaletteDialog(props: {";
+  const start = code.indexOf(dialog);
+  if (start < 0) throw Error("Missing palette dialog");
+  const at = code.indexOf("  const gt = useGT();", start);
+  if (at < 0) throw Error("Missing palette dialog body");
+  code =
+    code.slice(0, at) +
+    "  const transfer=useSlackContext(SlackTransferContext);\n" +
+    code.slice(at);
+  insert(
+    "const isBrowsing = browsePath.isBrowsing;",
+    "const isBrowsing = !transfer && browsePath.isBrowsing;",
+  );
+  insert(
+    "const slackResults = useSlackPalette(!isBrowsing",
+    "const slackResults = useSlackPalette(!transfer && !isBrowsing",
+  );
+  insert(
+    "const inputPlaceholder =",
+    'const inputPlaceholder = transfer ? "Choose a T3 Code session or project…" :',
+  );
+  insert(
+    "scratchWorkspaceRootFor, startScratchThread } = useScratchProject();",
+    "scratchWorkspaceRootFor, startScratchThread, openScratchProject } = useScratchProject();",
+  );
+  const rows = " const resultRows = buildCommandPaletteRows(displayedGroups);";
+  insert(
+    rows,
+    ` if(transfer){
+  function append(target:ComposerThreadTarget){
+    const drafts=useComposerDraftStore.getState();
+    const previous=drafts.getComposerDraft(target)?.prompt??"";
+    drafts.setPrompt(target,appendSlackPrompt(previous,transfer!.prompt));
+  }
+  const projects=projectThreadItems.map(item=>({
+    ...item,
+    title:"New thread in "+item.title,
+    run:async()=>{
+      const project=item.value===NEW_THREAD_NO_PROJECT_VALUE && scratchTargetEnvironmentId
+        ?await openScratchProject(scratchTargetEnvironmentId)
+        :pickerProjects.find(p=>"new-thread-in:"+p.environmentId+":"+p.id===item.value);
+      if(!project)throw Error("Could not open this project");
+      transfer.leave();
+      const opened=await handleNewThread(scopeProjectRef(project.environmentId,project.id));
+      if(!opened)throw Error("Could not open a new thread");
+      append(opened.draftId);
+    }
+  }));
+  const threads=allThreadItems.map(item=>({...item,run:async()=>{
+    if(!item.threadRef)throw Error("Thread unavailable");
+    append(item.threadRef);
+    transfer.leave();
+    await item.run();
+  }})).sort((a,b)=>(b.threadSearch?threadRecentUse(b.threadSearch):0)-(a.threadSearch?threadRecentUse(a.threadSearch):0));
+  displayedGroups=filterCommandPaletteGroups({
+    activeGroups:[{value:"new-thread-in",label:"New thread in…",items:projects},{value:"threads-search",label:"Threads",items:threads}],
+    query:deferredQuery,isInSubmenu:true,projectSearchItems:[],threadSearchItems:[],now:searchNow
+  },messages);
+ }
+` + rows,
+  );
+  writeFileSync(
+    palette,
+    'import {createContext as createSlackContext,useContext as useSlackContext} from "react";\nimport type {ComposerThreadTarget} from "../composerDraftStore";\nimport {appendSlackPrompt} from "./SlackInbox.js";\n' +
+      code,
+  );
 }
 
 const composer = resolve(dir, "ComposerPromptEditorTiptap.tsx");

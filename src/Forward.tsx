@@ -4,11 +4,13 @@ import { destinations, type Destination } from "./inbox";
 
 export function Forward({
   rooms,
+  session,
   directory,
   busy,
   send,
 }: {
   rooms: Destination[];
+  session?: () => void;
   directory: Directory;
   busy: boolean;
   send: (id: string, note: string) => void;
@@ -31,6 +33,14 @@ export function Forward({
   const ready = selected && !busy && rooms.some((r) => r.id === selected.id);
   return (
     <div className="sl-menu sl-forward">
+      {session && (
+        <div className="sl-forward-target">
+          <span>Slack</span>
+          <button type="button" disabled={busy} onClick={session}>
+            T3 Code session<span aria-hidden="true"> ↗</span>
+          </button>
+        </div>
+      )}
       <div style={{ display: "flex", gap: 6 }}>
         <input
           autoFocus

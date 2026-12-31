@@ -162,3 +162,18 @@ test("T3 quotes keep raw Markdown and mention syntax literal, with rich notes", 
   assert.deepEqual(quoteMessage("C2", "", text).blocks[0].elements, [quote]);
   assert.throws(() => quoteMessage("C2", "", "a".repeat(40001)), /too long/);
 });
+
+import { sessionPrompt, appendSlackPrompt } from "./src/format.ts";
+test("Slack session drafts contain only the selection and exact permalink, preserving existing text", () => {
+  const url =
+    "https://team.slack.com/archives/D1/p1798702080125089?thread_ts=1798702000.000001&cid=D1";
+  assert.equal(sessionPrompt("", url), url);
+  assert.equal(sessionPrompt("  ", url), url);
+  const text = "first line\n  second line";
+  assert.equal(
+    appendSlackPrompt("draft\n", sessionPrompt(text, url)),
+    "draft\n\n" + text + "\n\n" + url,
+  );
+  assert.equal(appendSlackPrompt("", url), url);
+  assert.throws(() => sessionPrompt(text, undefined), /Missing/);
+});

@@ -338,3 +338,25 @@ export function messageButtons(source: { blocks?: Part[]; actions?: unknown[] })
     return [{ label, url, style }];
   });
 }
+
+export function selectedSlackText(article: HTMLElement) {
+  const selection = article.ownerDocument.getSelection();
+  const body = article.querySelector(".sl-body");
+  if (!body || !selection || selection.isCollapsed || selection.rangeCount !== 1) return "";
+  const range = selection.getRangeAt(0);
+  if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return "";
+  return selection.toString();
+}
+
+export function sessionPrompt(selection: string, permalink?: string) {
+  if (!permalink || !slackTarget(permalink)) throw Error("Missing Slack permalink");
+  return selection.trim() ? selection + "\n\n" + permalink : permalink;
+}
+
+export function appendSlackPrompt(previous: string, forward: string) {
+  return previous
+    ? previous +
+        (previous.endsWith("\n\n") ? "" : previous.endsWith("\n") ? "\n" : "\n\n") +
+        forward
+    : forward;
+}

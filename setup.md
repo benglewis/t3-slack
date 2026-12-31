@@ -127,3 +127,9 @@ After opening a link in T3, choose **Open on GitHub** or **Open in Linear** in t
 ### Switch to a direct message
 
 In a channel or group DM, click another person’s name, avatar or @mention, then choose **Open DM**. T3 reuses an existing one-on-one conversation when available. Opening a new DM needs the manifest’s `im:write` user scope. If your installation predates that scope, add it and reinstall the Slack app. Opening the DM sends no message and shares no history.
+
+### Forward a Slack message to a T3 Code session
+
+Select any text you want to include in the Slack message, then choose **Forward → T3 Code session**. Search the ⌘K picker for an existing thread or choose **New thread in…** and a project. **No project** opens a scratch thread where available.
+
+The composer gets the selected text and the original Slack permalink. Without a selection, it gets just the link. Existing draft text stays above the forwarded content. Review the draft and send it when ready. Press Escape in the picker to cancel.

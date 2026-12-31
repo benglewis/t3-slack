@@ -26,6 +26,8 @@ import { useState, useRef, type ReactNode } from "react";
 import data from "emoji-datasource/emoji.json";
 import {
   forwardMessage,
+  selectedSlackText,
+  sessionPrompt,
   formatParagraphs,
   paragraphStyles,
   slackTarget,
@@ -71,6 +73,7 @@ interface Props {
   ) => ReactNode;
   timestampLinks: boolean;
   externalThreads: boolean;
+  forwardToSession: (prompt: string) => void;
   openDirect: (user: string) => Promise<void>;
   openThread: (ref: NonNullable<ReturnType<typeof slackTarget>>) => Promise<void>;
   drafts: DraftStore;
@@ -654,6 +657,10 @@ export default function Messages(p: Props) {
       setApproval((current) => (current?.id === approval.id ? { ...approval, status } : current));
     }
   }
+  const forwardSelection = useRef({ ts: "", text: "" });
+  async function permalinkFor(ts: string) {
+    return (await call("chat.getPermalink", { channel, message_ts: ts })).permalink;
+  }
   const dmDialog = useRef<HTMLDialogElement>(null);
   const [recipient, setRecipient] = useState<{ id: string; name: string }>();
   const [dmError, setDmError] = useState("");
@@ -930,6 +937,23 @@ export default function Messages(p: Props) {
                 }}
                 tabIndex={-1}
                 data-ts={local ? undefined : m.ts}
+                onPointerDownCapture={(event) => {
+                  if ((event.target as Element).closest('button[aria-label="Forward"]'))
+                    forwardSelection.current = {
+                      ts: m.ts,
+                      text: selectedSlackText(event.currentTarget),
+                    };
+                }}
+                onKeyDownCapture={(event) => {
+                  if (
+                    (event.key === "Enter" || event.key === " ") &&
+                    (event.target as Element).closest('button[aria-label="Forward"]')
+                  )
+                    forwardSelection.current = {
+                      ts: m.ts,
+                      text: selectedSlackText(event.currentTarget),
+                    };
+                }}
                 ref={(el) => {
                   if (el && pendingFocus.current === m.ts) {
                     pendingFocus.current = "";
@@ -1051,12 +1075,20 @@ export default function Messages(p: Props) {
                           rooms={p.channels}
                           directory={p}
                           busy={busy}
+                          session={() => {
+                            const selection = forwardSelection.current;
+                            void run(async () => {
+                              const prompt = sessionPrompt(
+                                selection.ts === m.ts ? selection.text : "",
+                                await permalinkFor(m.ts),
+                              );
+                              setPicker("");
+                              p.forwardToSession(prompt);
+                            }, false);
+                          }}
                           send={(destination, note) =>
                             void run(async () => {
-                              const { permalink } = await call("chat.getPermalink", {
-                                channel,
-                                message_ts: m.ts,
-                              });
+                              const permalink = await permalinkFor(m.ts);
                               const { previewId } = await call(
                                 "chat.postMessage",
                                 forwardMessage(destination, note, permalink),

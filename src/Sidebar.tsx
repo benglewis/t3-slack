@@ -259,7 +259,8 @@ function useOutbox(
   };
 }
 
-function useInbox() {
+type PickSession = (prompt: string, leave: () => void) => void;
+function useInbox(pickSession: PickSession) {
   const [token, setToken] = useState<Session | null>(null);
   const [connecting, setConnecting] = useState(true);
   const [snapshot, setData] = useState<Snapshot | null>(null);
@@ -526,6 +527,7 @@ function useInbox() {
     }
   }
   return {
+    pickSession,
     reminders,
     connect,
     connecting,
@@ -604,8 +606,15 @@ async function openSlackTarget(state: Inbox, ref: NonNullable<ReturnType<typeof 
     state.select,
   );
 }
-export function SlackProvider({ children }: { children: ReactNode }) {
-  const state = useInbox();
+export { appendSlackPrompt } from "./format";
+export function SlackProvider({
+  children,
+  pickSession,
+}: {
+  children: ReactNode;
+  pickSession: PickSession;
+}) {
+  const state = useInbox(pickSession);
   const [linear] = useLinearLinks();
   useEffect(() => {
     if (!state.snapshot || state.externalThreads) return;
@@ -861,6 +870,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
         timestampLinks={state.timestampLinks}
         externalThreads={state.externalThreads}
         openThread={(ref) => openSlackTarget(state, ref)}
+        forwardToSession={(prompt) => state.pickSession(prompt, () => select(""))}
         openDirect={async (user) => {
           const existing = snapshot.channels.find((c) => c.user === user);
           if (existing) {
