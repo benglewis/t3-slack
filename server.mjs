@@ -42,6 +42,7 @@ export function slackClient(token, request = fetch) {
     const write =
       form ||
       method === "conversations.invite" ||
+      method === "conversations.open" ||
       (methods.has(method) && method !== "chat.getPermalink");
     const url = new URL("https://slack.com/api/" + method);
     if (!write) url.search = new URLSearchParams(params).toString();
@@ -149,7 +150,11 @@ export async function history(call, channel, previous, force = false, mode = "re
     ? previous.caughtUp
     : (info.unread_count_display ?? info.unread_count) === 0;
   const anchor =
-    mode === "delta" && !force && (!previous?.caughtUp || caughtUp)
+    mode === "delta" &&
+    !previous?.direct &&
+    !previous?.messages.some((m) => m.reply_count) &&
+    !force &&
+    (!previous?.caughtUp || caughtUp)
       ? previous?.messages.findLast((m) => !m.thread_ts || m.thread_ts === m.ts)?.ts
       : undefined;
   const page = await call("conversations.history", {
@@ -371,7 +376,61 @@ export function companion(
   }
   const pending = new Map();
 
+  const focusedAt = new Map();
+  let foreground;
+  async function refreshReplies(row, root) {
+    const cached = row.messages.filter((m) => m.thread_ts === root && m.ts !== root);
+    const parent = row.messages.find((m) => m.ts === root);
+    if (!parent) return;
+    const oldest = cached.length === parent.reply_count ? cached.at(-1)?.ts : undefined;
+    const replies = await pages(call, "conversations.replies", "messages", {
+      channel: row.id,
+      ts: root,
+      ...(oldest ? { oldest } : {}),
+    });
+    if (channels.get(row.id) !== row || !row.messages.includes(parent)) return;
+    const fresh = replies.filter((m) => m.ts !== root && m.thread_ts === root);
+    const nextParent = replies.find((m) => m.ts === root);
+    if (!fresh.length && (!nextParent || JSON.stringify(nextParent) === JSON.stringify(parent)))
+      return;
+    const merged = new Map(row.messages.map((m) => [m.ts, m]));
+    if (nextParent) merged.set(root, nextParent);
+    for (const m of fresh) merged.set(m.ts, m);
+    const messages = [...merged.values()].sort((a, b) => Number(a.ts) - Number(b.ts));
+    if (JSON.stringify(messages) === JSON.stringify(row.messages)) return;
+    row.messages = messages;
+    row.complete = false;
+    row.revision = ++revision;
+    checked.delete(row.id);
+    updated = 0;
+  }
+  function prioritize(focus) {
+    if (!focus || typeof focus !== "string" || foreground || call.retryAt?.() > now()) return;
+    const [id, key] = focus.split(":");
+    const row = channels.get(id);
+    if (!row || !key || pending.has(id)) return;
+    const root = key === id ? undefined : key;
+    if (root && !row.messages.some((m) => m.ts === root)) return;
+    const last = focusedAt.get(focus);
+    if (last !== undefined && now() - last < (live ? 30000 : 6000)) return;
+    if (focusedAt.size >= 100) focusedAt.delete(focusedAt.keys().next().value);
+    focusedAt.set(focus, now());
+    const work = root ? refreshReplies(row, root) : check(row);
+    foreground = work
+      .catch(() => {
+        errors.set(id, "focus_refresh_failed");
+      })
+      .finally(() => {
+        foreground = undefined;
+      });
+    if (root) {
+      focusedReplies.set(id, foreground);
+      void foreground.finally(() => focusedReplies.delete(id));
+    }
+  }
+  const focusedReplies = new Map();
   function refresh(id, force = false, mode = "recent") {
+    if (focusedReplies.has(id)) return focusedReplies.get(id).then(() => refresh(id, force, mode));
     if (pending.has(id)) {
       if (force || mode === "older") return pending.get(id).then(() => refresh(id, force, mode));
       return pending.get(id);
@@ -817,6 +876,37 @@ export function companion(
       void refresh(channel, true);
       return { ok: true };
     }
+    if (method === "directMessage") {
+      const { user } = params;
+      if (
+        !identity ||
+        typeof user !== "string" ||
+        !/^[UW][A-Z0-9]+$/.test(user) ||
+        user === identity.viewer ||
+        !Object.hasOwn(identity.users, user)
+      )
+        throw Error("invalid_member");
+      const existing = [...channels.values()].find((row) => row.user === user);
+      if (existing) return { ok: true, channel: existing.id };
+      const { channel } = await call("conversations.open", { users: user });
+      const id = channel?.id;
+      if (typeof id !== "string" || !/^D[A-Z0-9]+$/.test(id)) throw Error("unknown_dm");
+      if (!channels.has(id)) {
+        channels.set(id, {
+          id,
+          user,
+          direct: true,
+          name: identity.users[user],
+          messages: [],
+          complete: false,
+          last_read: "0",
+          revision: ++revision,
+        });
+        directoryRevision = revision;
+        updated = 0;
+      }
+      return { ok: true, channel: id };
+    }
     if (method === "openDM" || method === "channelMembers" || method === "invitePeople") {
       const room = channels.get(params.channel);
       if (!room || !identity) throw Error("unknown_channel");
@@ -884,6 +974,7 @@ export function companion(
         });
         await loading;
       }
+      prioritize(params.focus);
       if (!syncing && (!updated || now() - updated > 15000)) {
         syncing = sync().finally(() => {
           syncing = undefined;

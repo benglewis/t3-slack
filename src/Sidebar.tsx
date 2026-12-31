@@ -10,6 +10,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
+  useRef,
   useMemo,
   useState,
   type ReactNode,
@@ -286,17 +288,43 @@ function useInbox() {
     },
     [token],
   );
+  const drafts = useMemo(() => draftStore(api), [api]);
+  const outbox = useOutbox(snapshot, api, refresh, drafts);
+  const reads = useReads(snapshot, api);
+  const all = useMemo(
+    () => (snapshot ? rows(snapshot, outbox.pending) : []),
+    [snapshot, outbox.pending],
+  );
+  const activeId =
+    (selected && match?.ts
+      ? findMessageRow(all, selected.split(":")[0], match.ts)?.id
+      : undefined) ?? selected;
+  const focus = useEffectEvent(() => (document.hidden ? "" : activeId));
+  const wake = useRef<() => void>(() => {});
+  useEffect(() => {
+    wake.current();
+  }, [activeId]);
   useEffect(() => {
     if (!token) return;
     let active = true,
       timer: ReturnType<typeof setTimeout>;
     let since: number | undefined;
+    let polling = false,
+      again = false;
+    function resume() {
+      if (document.hidden) return;
+      clearTimeout(timer);
+      if (polling) again = true;
+      else void poll();
+    }
     async function poll() {
+      polling = true;
       let interval = 12000;
       try {
-        const next = await api("snapshot", { since });
+        const visible = focus();
+        const next = await api("snapshot", { since, focus: visible });
         if (active) {
-          if (next.loading) interval = 2000;
+          interval = document.hidden ? 12000 : visible ? 1200 : next.loading ? 2000 : 4000;
           since = next.revision;
           setData((previous) => {
             if (!previous || !next.delta) return next;
@@ -334,21 +362,20 @@ function useInbox() {
       } catch (e) {
         if (active) setError(String(e));
       }
-      if (active) timer = setTimeout(poll, interval);
+      polling = false;
+      if (active) timer = setTimeout(poll, again ? 0 : interval);
+      again = false;
     }
+    wake.current = resume;
+    document.addEventListener("visibilitychange", resume);
     void poll();
     return () => {
+      wake.current = () => {};
+      document.removeEventListener("visibilitychange", resume);
       active = false;
       clearTimeout(timer);
     };
   }, [api, version, token]);
-  const drafts = useMemo(() => draftStore(api), [api]);
-  const outbox = useOutbox(snapshot, api, refresh, drafts);
-  const reads = useReads(snapshot, api);
-  const all = useMemo(
-    () => (snapshot ? rows(snapshot, outbox.pending) : []),
-    [snapshot, outbox.pending],
-  );
   const key = "slack.sidebar:" + snapshot?.team + ":" + snapshot?.viewer;
   const reminders = useSnoozes(key);
   type Settings = {
@@ -498,10 +525,6 @@ function useInbox() {
       setConnecting(false);
     }
   }
-  const activeId =
-    (selected && match?.ts
-      ? findMessageRow(all, selected.split(":")[0], match.ts)?.id
-      : undefined) ?? selected;
   return {
     reminders,
     connect,
@@ -838,6 +861,16 @@ export function SlackContent({ children }: { children: ReactNode }) {
         timestampLinks={state.timestampLinks}
         externalThreads={state.externalThreads}
         openThread={(ref) => openSlackTarget(state, ref)}
+        openDirect={async (user) => {
+          const existing = snapshot.channels.find((c) => c.user === user);
+          if (existing) {
+            select(roomId(existing.id));
+            return;
+          }
+          const { channel } = await state.api("directMessage", { user });
+          state.refresh();
+          select(roomId(channel));
+        }}
         drafts={state.drafts}
         saved={snapshot.drafts}
         draftError={state.outbox.draftError}

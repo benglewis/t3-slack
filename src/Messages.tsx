@@ -71,6 +71,7 @@ interface Props {
   ) => ReactNode;
   timestampLinks: boolean;
   externalThreads: boolean;
+  openDirect: (user: string) => Promise<void>;
   openThread: (ref: NonNullable<ReturnType<typeof slackTarget>>) => Promise<void>;
   drafts: DraftStore;
   saved?: Record<string, string>;
@@ -83,7 +84,7 @@ interface Props {
   team: string;
   threadRoot?: string;
   match?: string;
-  channel: { id: string; name: string; direct: boolean };
+  channel: { id: string; name: string; direct: boolean; user?: string };
   messages: SlackMessage[];
   replies?: Map<string, number>;
   viewer: string;
@@ -653,6 +654,26 @@ export default function Messages(p: Props) {
       setApproval((current) => (current?.id === approval.id ? { ...approval, status } : current));
     }
   }
+  const dmDialog = useRef<HTMLDialogElement>(null);
+  const [recipient, setRecipient] = useState<{ id: string; name: string }>();
+  const [dmError, setDmError] = useState("");
+  const [opening, setOpening] = useState(false);
+  async function switchToDM() {
+    if (!recipient || opening) return;
+    setOpening(true);
+    try {
+      await p.openDirect(recipient.id);
+      dmDialog.current?.close();
+    } catch (e) {
+      setDmError(
+        e instanceof Error && e.message === "missing_scope"
+          ? "Add im:write to the Slack app’s user scopes and reinstall it."
+          : "Couldn’t open this DM. Try again or check Slack.",
+      );
+    } finally {
+      setOpening(false);
+    }
+  }
   function renderAuthor(
     id: string | undefined,
     name: string,
@@ -662,7 +683,16 @@ export default function Messages(p: Props) {
   ) {
     return (
       <Author
-        open={open}
+        open={
+          open ??
+          (!p.channel.user && id && id !== p.viewer && /^[UW][A-Z0-9]+$/.test(id)
+            ? () => {
+                setRecipient({ id, name });
+                setDmError("");
+                dmDialog.current?.showModal();
+              }
+            : undefined)
+        }
         mention={mention}
         size={size}
         key={id ?? name}
@@ -786,6 +816,28 @@ export default function Messages(p: Props) {
     <>
       {p.header(renderAuthor)}
       <div className="sl-messages" ref={timeline}>
+        <dialog
+          ref={dmDialog}
+          className="sl-delete sl-direct"
+          aria-labelledby="sl-dm-title"
+          onCancel={(e) => {
+            if (opening) e.preventDefault();
+          }}
+          onClose={() => setRecipient(undefined)}
+        >
+          <strong id="sl-dm-title">
+            Switch to a DM with <bdi>{recipient?.name}</bdi>?
+          </strong>
+          <p>{dmError || "Only your one-on-one conversation will open."}</p>
+          <div>
+            <button type="button" disabled={opening} onClick={() => dmDialog.current?.close()}>
+              Cancel
+            </button>
+            <button type="button" disabled={opening} onClick={() => void switchToDM()}>
+              {opening ? "Opening…" : "Open DM"}
+            </button>
+          </div>
+        </dialog>
         {approval && (
           <div
             className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-base"

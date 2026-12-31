@@ -996,3 +996,116 @@ test("preview approval is explicit, destination-bound, single-use and expires", 
   await assert.rejects(dispatch("showPreview", { id: next.previewId }), /forward_expired/);
   assert.equal(shares.length, 1);
 });
+
+test("a focused older DM thread refreshes while another room is stalled and coalesces polls", async () => {
+  let clock = 1800000000000;
+  let calls = 0;
+  const gate = Promise.withResolvers();
+  const parent = { ts: "1", reply_count: 1, latest_reply: "2" };
+  const dispatch = companion(
+    async (method, p) => {
+      switch (method) {
+        case "auth.test":
+          return { team_id: "T", user_id: "U" };
+        case "users.list":
+          return { members: [] };
+        case "users.conversations":
+          return { channels: [{ id: "D", is_im: true, user: "U" }, { id: "C" }] };
+        case "emoji.list":
+          return { emoji: {} };
+        case "conversations.info":
+          if (p.channel === "C") await gate.promise;
+          return { channel: { last_read: "1" } };
+        case "conversations.history":
+          return { messages: p.channel === "D" ? [{ ts: "4" }, { ts: "3" }, parent] : [] };
+        case "conversations.replies":
+          calls++;
+          if (calls === 1) return { messages: [parent, { ts: "2", thread_ts: "1" }] };
+          assert.equal(p.ts, "1");
+          assert.equal(p.oldest, "2");
+          return {
+            messages: [
+              { ...parent, reply_count: 2, latest_reply: "5" },
+              { ts: "5", thread_ts: "1" },
+            ],
+          };
+        default:
+          assert.fail(method);
+      }
+    },
+    { now: () => clock },
+  );
+  await dispatch("snapshot");
+  await new Promise((resolve) => setImmediate(resolve));
+  const focus = "D:1";
+  const first = await dispatch("snapshot", { focus });
+  assert.equal(first.loading, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  const next = await dispatch("snapshot", { focus, since: first.revision });
+  assert.equal(next.channels.find((c) => c.id === "D").messages.at(-1).ts, "5");
+  assert.equal(calls, 2);
+  gate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("delta history revisits a DM parent behind newer top-level posts", async () => {
+  const parent = { ts: "1", reply_count: 1, latest_reply: "2" };
+  const previous = {
+    direct: true,
+    messages: [parent, { ts: "2", thread_ts: "1" }, { ts: "3" }, { ts: "4" }],
+  };
+  const next = await history(
+    async (method, p) => {
+      if (method === "conversations.info") return { channel: { last_read: "1" } };
+      if (method === "conversations.history") {
+        assert.equal(p.oldest, undefined);
+        return {
+          messages: [{ ts: "4" }, { ts: "3" }, { ...parent, reply_count: 2, latest_reply: "5" }],
+        };
+      }
+      return { messages: [parent, { ts: "2", thread_ts: "1" }, { ts: "5", thread_ts: "1" }] };
+    },
+    "D",
+    previous,
+    false,
+    "delta",
+  );
+  assert.deepEqual(
+    next.messages.map((m) => m.ts),
+    ["1", "2", "3", "4", "5"],
+  );
+});
+
+test("opening a one-person DM reuses it and sends no message", async () => {
+  const opens = [];
+  const dispatch = companion(async (method, params) => {
+    switch (method) {
+      case "auth.test":
+        return { team_id: "T", user_id: "U1" };
+      case "users.list":
+        return { members: [{ id: "U2", name: "Pat" }] };
+      case "users.conversations":
+        return { channels: [] };
+      case "emoji.list":
+        return { emoji: {} };
+      case "conversations.open":
+        opens.push(params);
+        return { channel: { id: "D2" } };
+      case "conversations.info":
+        return { channel: { last_read: "1" } };
+      case "conversations.history":
+        return { messages: [] };
+      default:
+        assert.fail(method);
+    }
+  });
+  const first = await dispatch("snapshot");
+  for (const user of ["U1", "U3", "U2,U3"])
+    await assert.rejects(dispatch("directMessage", { user }), /invalid_member/);
+  for (let n = 0; n < 2; n++)
+    assert.equal((await dispatch("directMessage", { user: "U2" })).channel, "D2");
+  assert.deepEqual(opens, [{ users: "U2" }]);
+  const next = await dispatch("snapshot", { since: first.revision });
+  assert.equal(next.delta, false);
+  assert.equal(next.channels[0].user, "U2");
+});

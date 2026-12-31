@@ -50,7 +50,7 @@ The companion listens on `127.0.0.1:47477` and saves encrypted recent history, r
 
 For older messages, expand **Settled**, choose a conversation under **Older history…** and click the history icon. Each click requests up to 50 older posts. Reset the picker to **Older history…** to show all conversations again. DMs also have a history button in the thread header. Opening a read channel post fetches its replies as needed.
 
-While the frontend is open, the companion checks busy conversations about once a minute and quiet conversations every 3–15 minutes. It fetches updates from the latest cached parent and periodically reconciles recent history. With a live socket, background checks slow to 3–30 minutes. It refreshes membership every 15 minutes and the people and emoji directory hourly. Large workspaces and Slack rate limits can delay these checks. Incomplete ranges block automatic read advancement. Polling can miss edits and replies to older posts.
+The visible Slack conversation gets priority. The companion checks it about every six seconds while polling, or every 30 seconds with a live socket. An open discussion fetches replies directly, even when its parent has scrolled out of recent history. Background checks target busy conversations about once a minute and quiet conversations every 3–15 minutes. DMs and conversations with known threads recheck recent posts. With a live socket, background checks slow to 3–30 minutes. It refreshes membership every 15 minutes and the people and emoji directory hourly. Large workspaces and Slack rate limits can delay these checks. Incomplete ranges block automatic read advancement. Background polling can miss edits and replies to older posts outside the recent window.
 
 ## Enable Socket Mode
 
@@ -123,3 +123,7 @@ When forwarding a Slack message, the same composer adds a note above the origina
 For Slack and T3 messages, use the existing pull request link setting in Integrations and **Settings → General → Open Linear tickets in Issues**. Linear links default to opening in T3. Connect the relevant repository or Linear workspace first. Slack uses the primary environment. Unresolved links open externally.
 
 After opening a link in T3, choose **Open on GitHub** or **Open in Linear** in the brief notification to open the original URL externally once. The setting stays unchanged.
+
+### Switch to a direct message
+
+In a channel or group DM, click another person’s name, avatar or @mention, then choose **Open DM**. T3 reuses an existing one-on-one conversation when available. Opening a new DM needs the manifest’s `im:write` user scope. If your installation predates that scope, add it and reinstall the Slack app. Opening the DM sends no message and shares no history.

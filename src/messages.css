@@ -633,3 +633,16 @@
 .sl-forward-note .sl-compose .sl-actions button {
   padding: 3px;
 }
+
+@media (hover: hover) and (pointer: fine) {
+  [data-timeline-row-id]:not(:hover)
+    button[aria-label="Forward to Slack"]:not(:focus-visible):not([aria-expanded="true"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.sl-direct button:last-child {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}

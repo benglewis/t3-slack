@@ -109,7 +109,7 @@ export function Author({
         onFocus={() => interact(true)}
         onBlur={() => interact(false)}
       >
-        <ProfileTrigger label={label} name={name}>
+        <ProfileTrigger open={open} label={label} name={name}>
           <mark>@{name}</mark>
         </ProfileTrigger>
       </span>
