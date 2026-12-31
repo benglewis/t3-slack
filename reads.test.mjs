@@ -88,7 +88,7 @@ test("a thread read cursor excludes already-read replies while preserving manual
   assert.ok(plan({ 12: "unread" }, { messages }).unread.get("C").has("12"));
 });
 
-import { sidebarPreview } from "./src/mentions.ts";
+import { membershipText, sidebarPreview } from "./src/mentions.ts";
 test("own posts and replies ignore stale unread marks, keeping incoming replies visible", () => {
   const messages = [
     { ts: "10", user: "U", text: "My post" },
@@ -109,4 +109,29 @@ test("own posts and replies ignore stale unread marks, keeping incoming replies 
     assert.equal(plan(marks, { direct, messages, last_read: "0" }).unread.get("C").size, 0);
     assert.equal(plan({ ...marks, 11: "seen" }, { direct, messages }).unread.get("C").size, 0);
   }
+});
+
+test("membership notices identify participants and only replies count as unread", () => {
+  const join = {
+    ts: "10",
+    subtype: "channel_join",
+    user: "U1",
+    inviter: "U2",
+    text: "<@U1> was added to <#C> by <@U2>. Also, <@U3> joined.",
+  };
+  assert.equal(membershipText(join, channel), join.text);
+  assert.equal(
+    membershipText({ ...join, subtype: "group_join", text: "" }, { id: "G", direct: true }),
+    "<@U1> was added to this conversation by <@U2>.",
+  );
+  const leave = { ts: "11", user: "U3", subtype: "group_leave" };
+  assert.deepEqual(
+    [
+      ...plan(
+        {},
+        { messages: [join, leave, { ts: "12", user: "U4", thread_ts: "10" }] },
+      ).unread.get("C"),
+    ],
+    ["12"],
+  );
 });

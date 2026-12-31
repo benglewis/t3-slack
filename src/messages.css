@@ -668,3 +668,18 @@
   background: var(--background);
   font-weight: 500;
 }
+
+.sl-messages article[data-notice="true"] {
+  padding-block: 5px;
+  color: var(--muted-foreground);
+}
+.sl-membership {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 15px;
+}
+.sl-membership mark {
+  color: var(--foreground);
+  background: transparent;
+}

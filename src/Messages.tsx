@@ -10,6 +10,8 @@ import {
   editMentions,
   encodeMentions,
   matchingUsers,
+  isMembershipNotice,
+  membershipText,
   mentionAt,
 } from "./mentions";
 import { useMemo, useEffect } from "react";
@@ -42,6 +44,8 @@ import "./messages.css";
 
 import type { DraftStore, Outgoing } from "./Sidebar";
 export interface SlackMessage {
+  subtype?: string;
+  inviter?: string;
   client_msg_id?: string;
   user?: string;
   username?: string;
@@ -822,6 +826,7 @@ export default function Messages(p: Props) {
       if (
         !m ||
         m.user !== p.viewer ||
+        isMembershipNotice(m.subtype) ||
         edit ||
         e.repeat ||
         !["e", "E", "Delete", "Backspace"].includes(e.key)
@@ -945,6 +950,7 @@ export default function Messages(p: Props) {
             const cards = previews(m);
             const replies = p.replies?.get(m.ts);
             const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
+            const notice = isMembershipNotice(m.subtype);
             const rich = m.blocks?.filter((b) => b.type === "rich_text");
             return (
               <article
@@ -979,19 +985,31 @@ export default function Messages(p: Props) {
                   }
                 }}
                 data-match={m.ts === p.match}
+                data-notice={notice}
                 data-own={m.user === p.viewer}
                 data-unread={!local && p.unread(m.ts)}
                 className={m.thread_ts && m.thread_ts !== m.ts ? "sl-reply" : ""}
               >
-                <header>
-                  <MessageAuthorHeading>{author}</MessageAuthorHeading>
-                  {renderAuthor(m.user, author)}
-                  {!local && timestamp(channel, m.ts)}
-                  {!local && p.unread(m.ts) && <span className="sl-unread">Unread</span>}
-                </header>
-                <div className="sl-body" data-thread-find-text="">
-                  {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
-                </div>
+                {notice ? (
+                  <div className="sl-membership">
+                    <div className="sl-body" data-thread-find-text="">
+                      {fallback(membershipText(m, p.channel))}
+                    </div>
+                    {timestamp(channel, m.ts)}
+                  </div>
+                ) : (
+                  <>
+                    <header>
+                      <MessageAuthorHeading>{author}</MessageAuthorHeading>
+                      {renderAuthor(m.user, author)}
+                      {!local && timestamp(channel, m.ts)}
+                      {!local && p.unread(m.ts) && <span className="sl-unread">Unread</span>}
+                    </header>
+                    <div className="sl-body" data-thread-find-text="">
+                      {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
+                    </div>
+                  </>
+                )}
                 {buttons(m, m.ts)}
                 {local?.uploads?.map((file, i) => (
                   <Attachment key={i} file={file} />
@@ -1126,7 +1144,7 @@ export default function Messages(p: Props) {
                         />
                       )}
                     </Picker>
-                    {m.user === p.viewer && (
+                    {!notice && m.user === p.viewer && (
                       <>
                         <Action
                           label="Edit"
@@ -1141,7 +1159,7 @@ export default function Messages(p: Props) {
                       </>
                     )}
                     {p.reminder(m)}
-                    {m.user !== p.viewer && (
+                    {!notice && m.user !== p.viewer && (
                       <Action
                         label={
                           action === "seen"

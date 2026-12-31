@@ -2,6 +2,8 @@ import type { Profile } from "./Author";
 import { Avatar } from "./Avatar";
 import {
   sidebarPreview,
+  isMembershipNotice,
+  membershipText,
   previewText,
   matchingUsers,
   conversationHits,
@@ -116,10 +118,14 @@ function rows(data: Snapshot, pending: Outgoing[]) {
       const groups = groupPosts(channel.id, channel.messages, roots);
       return Array.from(groups, ([key, messages]) => {
         messages.sort((a, b) => a.ts.localeCompare(b.ts));
-        const last = messages[messages.length - 1];
+        const last =
+          messages.findLast((m) => !isMembershipNotice(m.subtype)) ?? messages[messages.length - 1];
+        const source = key === channel.id ? last : messages[0];
 
         const preview = previewText(
-          (key === channel.id ? last : messages[0]).text || "Attachment",
+          isMembershipNotice(source.subtype)
+            ? membershipText(source, channel).replace("<#" + channel.id + ">", "#" + channel.name)
+            : source.text || "Attachment",
           data.users,
         );
         return {
@@ -1189,6 +1195,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
   }
   const items = all.filter(
     (row) =>
+      row.messages.some((m) => !isMembershipNotice(m.subtype)) &&
       (regular || row.id !== selected) &&
       !hidden.has(row.id) &&
       (regular || !older || row.channel.id === older) &&

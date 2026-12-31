@@ -146,7 +146,7 @@ test("unchanged polls omit Slack history and directory data", async () => {
   assert.equal((await dispatch("snapshot")).channels.length, 1);
 });
 
-test("join notices disappear while replies and human messages survive", async () => {
+test("history preserves channel and group notices alongside their replies", async () => {
   const result = await history(async (method) => {
     if (method === "conversations.info") return { channel: { last_read: "1" } };
     if (method === "conversations.replies")
@@ -161,7 +161,7 @@ test("join notices disappear while replies and human messages survive", async ()
   }, "C");
   assert.deepEqual(
     result.messages.map((m) => m.ts),
-    ["4", "5"],
+    ["2", "3", "4", "5"],
   );
   assert.equal(result.complete, true);
 });

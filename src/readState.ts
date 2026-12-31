@@ -1,3 +1,4 @@
+import { isMembershipNotice } from "./mentions.ts";
 type Message = {
   last_read?: string;
   subtype?: string;
@@ -53,6 +54,7 @@ export function readPlan(snapshot: Snapshot | null, marks: Marks) {
     for (const m of messages) if (m.last_read) threadReads.set(m.ts, m.last_read);
     const candidates = messages.filter(
       ({ user, ts, subtype, thread_ts }) =>
+        !isMembershipNotice(subtype) &&
         user !== snapshot?.viewer &&
         (marks[id]?.[ts] === "unread" ||
           (known &&

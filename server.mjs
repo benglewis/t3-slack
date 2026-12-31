@@ -229,9 +229,7 @@ export async function history(call, channel, previous, force = false, mode = "re
     ...(caughtUp ? { caughtUp: true } : {}),
     last_read,
     complete,
-    messages: [...messages.values()]
-      .filter((m) => !["channel_join", "group_join"].includes(m.subtype))
-      .sort((a, b) => Number(a.ts) - Number(b.ts)),
+    messages: [...messages.values()].sort((a, b) => Number(a.ts) - Number(b.ts)),
   };
 }
 
@@ -266,6 +264,7 @@ function addMember(directory, u) {
 }
 function referencedUsers(message, visit) {
   visit(message.user, message.user_profile);
+  visit(message.inviter);
   function scan(part) {
     if (part.type === "user") visit(part.user_id);
     part.elements?.forEach(scan);
@@ -1045,7 +1044,7 @@ export function companion(
       const matches = [];
       for (const hit of messages.matches) {
         const row = channels.get(hit.channel?.id);
-        if (!row || !hit.ts || ["channel_join", "group_join"].includes(hit.subtype)) continue;
+        if (!row || !hit.ts) continue;
         let parent = hit.thread_ts;
         if (!parent && hit.permalink)
           parent = URL.parse(hit.permalink)?.searchParams.get("thread_ts");

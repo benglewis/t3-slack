@@ -117,3 +117,29 @@ export function sidebarPreview(
   const message = mention ?? row.messages.findLast((m) => unread(m.ts));
   return message ? previewText(message.text || "Attachment", snapshot.users) : row.preview;
 }
+
+export function isMembershipNotice(subtype?: string) {
+  return /^(channel|group|mpim)_(join|leave|invite)$/.test(subtype ?? "");
+}
+export function membershipText(
+  message: { user?: string; inviter?: string; subtype?: string; text?: string },
+  room: { id: string; direct: boolean },
+) {
+  const { user, inviter, subtype, text } = message;
+  const members = Array.from(
+    new Set(Array.from((text ?? "").matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]+)?>/g), (m) => m[1])),
+  );
+  const subject = user || members[0];
+  if (!subject) return text || "Membership changed";
+  const person = "<@" + subject + ">";
+  const where = room.direct ? "this conversation" : "<#" + room.id + ">";
+  if (subtype?.endsWith("_leave")) return person + " left " + where + ".";
+  if (!inviter && members.length > 1) return text!;
+  const extra = members.filter((id) => id !== subject && id !== inviter);
+  const main = inviter
+    ? person + " was added to " + where + " by <@" + inviter + ">."
+    : person + " joined " + where + ".";
+  return extra.length
+    ? main + " Also, " + extra.map((id) => "<@" + id + ">").join(", ") + " joined."
+    : main;
+}
