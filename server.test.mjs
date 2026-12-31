@@ -886,3 +886,56 @@ test("browser queue is opt-in, cancels reopened threads and pauses on login fail
   assert.equal(data.get("queue").length, 1);
   assert.equal(data.get("status").paused, true);
 });
+
+test("invite only known users into channels and hand DM membership to Slack", async () => {
+  const invites = [],
+    links = [];
+  const dispatch = companion(
+    async (method, params) => {
+      switch (method) {
+        case "auth.test":
+          return { team_id: "T", user_id: "U1" };
+        case "users.list":
+          return {
+            members: [
+              { id: "U2", name: "Ada" },
+              { id: "U3", name: "Ben" },
+            ],
+          };
+        case "emoji.list":
+          return { emoji: {} };
+        case "users.conversations":
+          return {
+            channels: [
+              { id: "C1" },
+              { id: "D1", is_im: true, user: "U2" },
+              { id: "G1", is_mpim: true, members: ["U1", "U2"] },
+            ],
+          };
+        case "conversations.info":
+          return { channel: { last_read: "1" } };
+        case "conversations.history":
+          return { messages: [] };
+        case "conversations.members":
+          return { members: ["U1"] };
+        case "conversations.invite":
+          invites.push(params);
+          return { ok: true };
+        default:
+          assert.fail(method);
+      }
+    },
+    { launch: (url) => links.push(url) },
+  );
+  await dispatch("snapshot");
+  assert.deepEqual((await dispatch("channelMembers", { channel: "C1" })).members, ["U1"]);
+  for (const channel of ["D1", "G1"]) {
+    await assert.rejects(dispatch("invitePeople", { channel, users: ["U3"] }), /not_a_channel/);
+    await dispatch("openDM", { channel });
+  }
+  assert.deepEqual(links, ["slack://channel?team=T&id=D1", "slack://channel?team=T&id=G1"]);
+  for (const users of [[], ["U4"], ["U2", "U2"], ["U1"]])
+    await assert.rejects(dispatch("invitePeople", { channel: "C1", users }), /invalid_members/);
+  await dispatch("invitePeople", { channel: "C1", users: ["U2", "U3"] });
+  assert.deepEqual(invites, [{ channel: "C1", users: "U2,U3" }]);
+});

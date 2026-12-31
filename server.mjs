@@ -39,7 +39,10 @@ export function slackClient(token, request = fetch) {
   const client = async (method, params = {}) => {
     const form =
       method === "files.getUploadURLExternal" || method === "files.completeUploadExternal";
-    const write = form || (methods.has(method) && method !== "chat.getPermalink");
+    const write =
+      form ||
+      method === "conversations.invite" ||
+      (methods.has(method) && method !== "chat.getPermalink");
     const url = new URL("https://slack.com/api/" + method);
     if (!write) url.search = new URLSearchParams(params).toString();
     const headers = { Authorization: "Bearer " + token };
@@ -804,6 +807,39 @@ export function companion(
         ...(blocks?.length ? { blocks: JSON.stringify(blocks) } : {}),
       });
       void refresh(channel, true);
+      return { ok: true };
+    }
+    if (method === "openDM" || method === "channelMembers" || method === "invitePeople") {
+      const room = channels.get(params.channel);
+      if (!room || !identity) throw Error("unknown_channel");
+      if (method === "openDM") {
+        if (!room.direct) throw Error("not_a_dm");
+        const query = new URLSearchParams({ team: identity.team, id: room.id });
+        await launch("slack://channel?" + query);
+        return { ok: true };
+      }
+      if (room.direct) throw Error("not_a_channel");
+      if (method === "channelMembers")
+        return {
+          ok: true,
+          members: await pages(call, "conversations.members", "members", { channel: room.id }),
+        };
+      const ids = params.users;
+      if (
+        !Array.isArray(ids) ||
+        !ids.length ||
+        ids.length > 1000 ||
+        new Set(ids).size !== ids.length ||
+        ids.some(
+          (id) =>
+            typeof id !== "string" ||
+            !/^[UW][A-Z0-9]+$/.test(id) ||
+            id === identity.viewer ||
+            !Object.hasOwn(identity.users, id),
+        )
+      )
+        throw Error("invalid_members");
+      await call("conversations.invite", { channel: room.id, users: ids.join(",") });
       return { ok: true };
     }
     if (method === "openMessage") {

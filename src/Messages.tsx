@@ -656,14 +656,17 @@ export default function Messages(p: Props) {
             <Forward
               rooms={p.channels}
               busy={busy}
-              send={(destination) =>
+              send={(destination, note) =>
                 void run(async () => {
                   const { permalink } = await call("chat.getPermalink", {
                     channel,
                     message_ts: m.ts,
                   });
                   if (!permalink) throw Error("Missing Slack permalink");
-                  await call("chat.postMessage", { channel: destination, text: permalink });
+                  await call("chat.postMessage", {
+                    channel: destination,
+                    text: note ? note + "\n" + permalink : permalink,
+                  });
                 })
               }
             />
@@ -784,11 +787,15 @@ export default function Messages(p: Props) {
   } | null>(null);
   const mouseMoved = useRef(true);
   const pendingFocus = useRef("");
-  const [deleting, confirmDelete] = useState<SlackMessage>();
+  const [confirmation, confirmDelete] = useState<{ message: SlackMessage; keyboard: boolean }>();
+  const deleting = confirmation?.message;
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (deleting) dialog.current?.showModal();
-  }, [deleting]);
+    if (!confirmation || !deleteButton.current) return;
+    deleteButton.current.autofocus = confirmation.keyboard;
+    dialog.current?.showModal();
+  }, [confirmation]);
   function startEdit(m: SlackMessage) {
     if (draft || uploads.length || busy || edit) return;
     const rich = m.blocks?.filter((b) => b.type === "rich_text");
@@ -873,7 +880,7 @@ export default function Messages(p: Props) {
       e.preventDefault();
       e.stopPropagation();
       if (e.key.toLowerCase() === "e") startEdit(m);
-      else confirmDelete(m);
+      else confirmDelete({ message: m, keyboard: true });
     }
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
@@ -899,6 +906,7 @@ export default function Messages(p: Props) {
             </button>
             <button
               type="button"
+              ref={deleteButton}
               disabled={busy || !deleting}
               onClick={() => {
                 if (!deleting) return;
@@ -1060,7 +1068,7 @@ export default function Messages(p: Props) {
                         <Action
                           label="Delete"
                           disabled={!!edit || busy}
-                          onClick={() => confirmDelete(m)}
+                          onClick={() => confirmDelete({ message: m, keyboard: false })}
                         />
                       </>
                     )}

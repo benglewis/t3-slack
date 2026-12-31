@@ -9,9 +9,10 @@ export function Forward({
 }: {
   rooms: Destination[];
   busy: boolean;
-  send: (id: string) => void;
+  send: (id: string, note: string) => void;
 }) {
   const id = useId();
+  const [note, setNote] = useState("");
   const [query, type] = useState("");
   const [selected, select] = useState<Destination>();
   const [active, highlight] = useState(0);
@@ -25,6 +26,10 @@ export function Forward({
   function choose(room: Destination) {
     select(room);
     type((room.direct ? "@" : "#") + room.name);
+  }
+  const ready = selected && !busy && rooms.some((r) => r.id === selected.id);
+  function submit() {
+    if (ready) send(selected.id, note.trim());
   }
   return (
     <div className="sl-menu sl-forward">
@@ -64,12 +69,28 @@ export function Forward({
             show((n) => Math.max(n, next + 1));
           }}
         />
-        <Action
-          label="Send"
-          disabled={busy || !selected || !rooms.some((r) => r.id === selected.id)}
-          onClick={() => selected && send(selected.id)}
-        />
+        <Action label="Send" disabled={!ready} onClick={submit} />
       </div>
+      {selected && (
+        <textarea
+          autoFocus
+          dir="auto"
+          className="w-full resize-y rounded-lg border border-border px-3 py-2 text-base"
+          aria-label="Add a message"
+          placeholder="Add a message (optional)"
+          rows={3}
+          disabled={busy}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              e.stopPropagation();
+              submit();
+            }
+          }}
+        />
+      )}
       {!selected && (
         <div
           className="sl-menu-scroll"

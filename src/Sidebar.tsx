@@ -1,6 +1,6 @@
 import type { Profile } from "./Author";
 import { Avatar } from "./Avatar";
-import { displayNames } from "./mentions";
+import { displayNames, matchingUsers } from "./mentions";
 import { RateNotice } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
 import {
@@ -15,6 +15,7 @@ import {
 } from "react";
 import {
   Snooze,
+  Picker,
   ConversationRow,
   activityTime,
   Action,
@@ -544,6 +545,144 @@ export function SlackProvider({ children }: { children: ReactNode }) {
   const state = useInbox();
   return <Context.Provider value={state}>{children}</Context.Provider>;
 }
+function AddPeople({
+  room,
+  snapshot,
+  api,
+}: {
+  room: Channel;
+  snapshot: Snapshot;
+  api: Inbox["api"];
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [members, setMembers] = useState<Set<string>>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!open || room.direct) return;
+    let live = true;
+    api("channelMembers", { channel: room.id }).then(
+      (r) => {
+        if (live) setMembers(new Set<string>(r.members));
+      },
+      () => {
+        if (live) setError("Couldn’t load members. Close and try again.");
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, room.id, room.direct, api]);
+  function toggle(next: boolean) {
+    if (busy) return;
+    setOpen(next);
+    setQuery("");
+    setSelected([]);
+    setMembers(undefined);
+    setError("");
+  }
+  async function submit() {
+    if (busy || (!room.direct && !selected.length)) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (room.direct) await api("openDM", { channel: room.id });
+      else await api("invitePeople", { channel: room.id, users: selected });
+      toggle(false);
+    } catch (err) {
+      setError(
+        room.direct
+          ? "Couldn’t open Slack."
+          : "Slack couldn’t add everyone. Check membership before retrying. " + String(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  const matches = members
+    ? matchingUsers(snapshot.users, query.trim().replace(/^@/, "").toLowerCase())
+        .filter((id) => id !== snapshot.viewer && !members.has(id) && !selected.includes(id))
+        .slice(0, 50)
+    : [];
+  return (
+    <Picker label="Add people" open={open} onOpenChange={toggle}>
+      <div className="flex flex-col gap-3 p-2 text-base">
+        <strong>
+          Add people to <bdi>{roomTitle(room)}</bdi>
+        </strong>
+        {room.direct ? (
+          <p>
+            In Slack, click the names at the top of this DM, choose Add people and select how much
+            history to share.
+          </p>
+        ) : (
+          <>
+            <input
+              autoFocus
+              aria-label="Find people"
+              placeholder="Find people"
+              className="rounded-md border border-border px-3 py-2"
+              value={query}
+              disabled={busy}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {selected.length > 0 && (
+              <div className="flex max-h-28 flex-wrap gap-1 overflow-auto">
+                {selected.map((id) => (
+                  <button
+                    type="button"
+                    key={id}
+                    disabled={busy}
+                    aria-label={"Remove " + snapshot.users[id]}
+                    className="rounded-md bg-accent px-2 py-1"
+                    onClick={() => setSelected(selected.filter((x) => x !== id))}
+                  >
+                    {snapshot.users[id]} ×
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="sl-menu-scroll">
+              {!members && !error && "Loading members…"}
+              {members && !matches.length && "No matching people to add"}
+              {matches.map((id) => (
+                <button
+                  type="button"
+                  key={id}
+                  disabled={busy}
+                  className="flex w-full items-center gap-2 rounded-md p-2 text-start hover:bg-accent focus-visible:bg-accent"
+                  onClick={() => {
+                    setSelected([...selected, id]);
+                    setQuery("");
+                  }}
+                >
+                  <Avatar name={snapshot.users[id]} url={snapshot.avatars?.[id]} />
+                  <bdi>{snapshot.users[id]}</bdi>
+                  <small className="ml-auto text-muted-foreground">{id}</small>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <button
+          type="button"
+          className="rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50"
+          disabled={busy || (!room.direct && !selected.length)}
+          onClick={() => void submit()}
+        >
+          {room.direct
+            ? "Open DM in Slack"
+            : selected.length
+              ? "Add " + selected.length + (selected.length === 1 ? " person" : " people")
+              : "Add people"}
+        </button>
+      </div>
+    </Picker>
+  );
+}
 export function SlackContent({ children }: { children: ReactNode }) {
   const state = useContext(Context)!;
   const { selected, select, snapshot, all, reads } = state;
@@ -595,6 +734,12 @@ export function SlackContent({ children }: { children: ReactNode }) {
             ) : (
               <span className="sl-header-title">{row.title}</span>
             )}
+            <AddPeople
+              key={row.channel.id}
+              room={row.channel}
+              snapshot={snapshot}
+              api={state.api}
+            />
             {loaded && (
               <Action
                 label={
