@@ -224,15 +224,17 @@ if (!code.includes("SlackTransferContext")) {
       append(opened.draftId);
     }
   }));
-  const threads=allThreadItems.map(item=>({...item,run:async()=>{
+  const destination=(item:CommandPaletteActionItem)=>({...item,run:async()=>{
     if(!item.threadRef)throw Error("Thread unavailable");
     append(item.threadRef);
     transfer.leave();
     await item.run();
-  }})).sort((a,b)=>(b.threadSearch?threadRecentUse(b.threadSearch):0)-(a.threadSearch?threadRecentUse(a.threadSearch):0));
+  }});
+  const threads=allThreadItems.map(destination).sort((a,b)=>(b.threadSearch?threadRecentUse(b.threadSearch):0)-(a.threadSearch?threadRecentUse(a.threadSearch):0));
   displayedGroups=filterCommandPaletteGroups({
     activeGroups:[{value:"new-thread-in",label:"New thread in…",items:projects},{value:"threads-search",label:"Threads",items:threads}],
-    query:deferredQuery,isInSubmenu:true,projectSearchItems:[],threadSearchItems:[],now:searchNow
+    query:deferredQuery,isInSubmenu:false,projectSearchItems:[],threadSearchItems:[],
+    threadMessageItems:threadMessageItems.map(destination),leadingMessageValue,now:searchNow
   },messages);
  }
 ` + rows,

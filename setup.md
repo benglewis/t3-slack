@@ -130,7 +130,7 @@ In a channel or group DM, click another person’s name, avatar or @mention, the
 
 ### Forward a Slack message to a T3 Code session
 
-Select any text you want to include in the Slack message, then choose **Forward → T3 Code session**. Search the ⌘K picker for an existing thread or choose **New thread in…** and a project. **No project** opens a scratch thread where available.
+Select any text you want to include in the Slack message, then choose **Forward → T3 Code session**. Search the ⌘K picker by thread title or message text. Pick an **In messages** result to jump to the match with the forwarded content in the composer, or choose **New thread in…** and a project. **No project** opens a scratch thread where available.
 
 The composer gets the selected text and the original Slack permalink. Without a selection, it gets just the link. Existing draft text stays above the forwarded content. Review the draft and send it when ready. Press Escape in the picker to cancel.
 
