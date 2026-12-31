@@ -9,7 +9,7 @@ import {
   conversationHits,
   type ConversationHit,
 } from "./mentions";
-import { messageLinkKind } from "./inbox";
+import { messageLinkKind, resolveFile } from "./inbox";
 import { MessageLinkRouter, RateNotice } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
 import {
@@ -647,7 +647,7 @@ export function SlackProvider({
   }, [state]);
   return (
     <Context.Provider value={state}>
-      <MessageLinkRouter classify={messageLinkKind} linear={linear} />
+      <MessageLinkRouter resolveFile={resolveFile} classify={messageLinkKind} linear={linear} />
       {children}
     </Context.Provider>
   );

@@ -211,6 +211,7 @@ export function withReaction(
 export function messageLinkKind(href: string) {
   const url = URL.parse(href);
   if (!url || url.username || url.password) return;
+  if (githubFile(url)) return "github";
   if (
     url.origin === "https://github.com" &&
     /^\/[^/]+\/[^/]+\/pull\/[1-9]\d*(?:\/|$)/.test(url.pathname)
@@ -221,4 +222,63 @@ export function messageLinkKind(href: string) {
     /^\/[^/]+\/issue\/[A-Z][A-Z0-9_]*-[1-9]\d*(?:\/|$)/.test(url.pathname)
   )
     return "linear";
+}
+
+export function githubFile(url: URL) {
+  if (url.origin !== "https://github.com" || url.username || url.password) return;
+  const match = /^\/([\w.-]+\/[\w.-]+)\/blob\/([a-f0-9]{7,40})\/(.+)$/i.exec(url.pathname);
+  if (!match) return;
+  const range = /^#L([1-9]\d*)(?:-L?([1-9]\d*))?$/.exec(url.hash);
+  try {
+    const path = decodeURIComponent(match[3]);
+    return {
+      repository: match[1],
+      commit: match[2],
+      path,
+      lines: range ? "R" + range[1] + (range[2] ? "-R" + range[2] : "") : "",
+    };
+  } catch {
+    return;
+  }
+}
+
+type PrRef = { repository: string; host: string; number: number; projectId: string };
+type Query<T> = (target: {
+  environmentId: string;
+  input: object;
+}) => Promise<{ _tag: string; value?: T }>;
+export async function resolveFile(
+  href: string,
+  environmentId: string,
+  list: Query<{ entries: PrRef[]; truncated: boolean }>,
+  activity: Query<{ commits: { oid: string }[] }>,
+) {
+  const file = githubFile(new URL(href));
+  if (!file) return href;
+  if (!environmentId) return;
+  const result = await list({
+    environmentId,
+    input: { host: "github.com", state: "all", involvement: "all", query: file.commit, limit: 25 },
+  });
+  if (result._tag !== "Success" || !result.value || result.value.truncated) return;
+  const matches = result.value.entries.filter(
+    (row) =>
+      row.host === "github.com" && row.repository.toLowerCase() === file.repository.toLowerCase(),
+  );
+  if (matches.length !== 1) return;
+  const { projectId, repository, host, number } = matches[0];
+  const details = await activity({ environmentId, input: { projectId, repository, host, number } });
+  if (
+    details._tag !== "Success" ||
+    details.value?.commits.filter((c) => c.oid.toLowerCase().startsWith(file.commit.toLowerCase()))
+      .length !== 1
+  )
+    return;
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(file.path));
+  const digest = Array.from(new Uint8Array(hash), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return (
+    "https://github.com/" + repository + "/pull/" + number + "/files#diff-" + digest + file.lines
+  );
 }

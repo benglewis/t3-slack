@@ -286,7 +286,7 @@ test("settlement ignores backfilled replies and newer read activity until a new 
   );
 });
 
-import { messageLinkKind } from "./src/inbox.ts";
+import { githubFile, messageLinkKind, resolveFile } from "./src/inbox.ts";
 test("message routing limits interception to GitHub PRs and Linear tickets", () => {
   assert.equal(messageLinkKind("https://github.com/o/r/pull/21/files#diff-abc"), "github");
   assert.equal(messageLinkKind("https://linear.app/acme/issue/DEV-21/task?x=y"), "linear");
@@ -299,4 +299,50 @@ test("message routing limits interception to GitHub PRs and Linear tickets", () 
     "http://github.com/o/r/pull/1",
   ])
     assert.equal(messageLinkKind(link), undefined);
+});
+
+test("commit file links retain decoded paths and right-side diff lines", () => {
+  const base = "https://github.com/org/repo/blob/";
+  assert.deepEqual(githubFile(new URL(base + "dee3e3e4/src/one%20two.ts#L12-L19")), {
+    repository: "org/repo",
+    commit: "dee3e3e4",
+    path: "src/one two.ts",
+    lines: "R12-R19",
+  });
+  for (const tail of ["main/file", "abcdef/file", "abcdef12/%XX"])
+    assert.equal(githubFile(new URL(base + tail)), undefined);
+});
+
+test("PR search verifies the commit before revealing the linked file", async () => {
+  const url = "https://github.com/org/repo/blob/dee3e3e4/src/example.ts#L7";
+  assert.equal(messageLinkKind(url), "github");
+  const row = { repository: "org/repo", host: "github.com", number: 12, projectId: "P" };
+  const list = async ({ input }) => {
+    assert.equal(input.query, "dee3e3e4");
+    return { _tag: "Success", value: { entries: [row] } };
+  };
+  const activity = async () => ({
+    _tag: "Success",
+    value: { commits: [{ oid: "dee3e3e4abcdef" }] },
+  });
+  const { createHash } = await import("node:crypto");
+  assert.equal(
+    await resolveFile(url, "E", list, activity),
+    "https://github.com/org/repo/pull/12/files#diff-" +
+      createHash("sha256").update("src/example.ts").digest("hex") +
+      "R7",
+  );
+  assert.equal(
+    await resolveFile(url, "E", list, async () => ({ _tag: "Success", value: { commits: [] } })),
+    undefined,
+  );
+  assert.equal(
+    await resolveFile(
+      url,
+      "E",
+      async () => ({ _tag: "Success", value: { entries: [row, row] } }),
+      activity,
+    ),
+    undefined,
+  );
 });

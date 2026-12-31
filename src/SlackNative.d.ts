@@ -75,6 +75,7 @@ export const ProfileTrigger: ComponentType<{
 export function useSlackSettle(enabled: boolean, settle: () => void): void;
 export const MessageLinkRouter: ComponentType<{
   linear: boolean;
+  resolveFile: typeof import("./inbox").resolveFile;
   classify: (href: string) => "linear" | "github" | undefined;
 }>;
 export function useSlackFind(show: () => void): void;

@@ -369,6 +369,7 @@ export function useSlackSettle(enabled, settle) {
   }, [enabled]);
 }
 
+import { pullRequestEnvironment } from "../state/pullRequests";
 import { useOpenChangeRequestLink } from "../lib/openPullRequestLink";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import { ISSUES_PANEL_REF } from "../rightPanelStore";
@@ -377,11 +378,13 @@ import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { ensureLocalApi } from "../localApi";
 import { toastManager } from "./ui/toast";
 
-export function MessageLinkRouter({ linear, classify }) {
+export function MessageLinkRouter({ linear, classify, resolveFile }) {
   const router = useRouter();
   const primary = usePrimaryEnvironmentId();
   const github = useClientSettings((s) => s.pullRequestLinksOpenInApp);
   const openPr = useOpenChangeRequestLink();
+  const list = useAtomQueryRunner(pullRequestEnvironment.list, { reportFailure: false });
+  const activity = useAtomQueryRunner(pullRequestEnvironment.activity, { reportFailure: false });
   const openIssue = useOpenIssueLink(undefined, ISSUES_PANEL_REF);
   const connections = useAtomQueryRunner(issueTrackerEnvironment.connections, {
     reportFailure: false,
@@ -415,8 +418,11 @@ export function MessageLinkRouter({ linear, classify }) {
       : (router.state.matches.at(-1)?.params?.environmentId ?? primary);
     let opened = false;
     try {
-      if (kind === "github" && github)
-        opened = openPr(event, href, undefined, environmentId ?? undefined);
+      if (kind === "github" && github) {
+        const destination = await resolveFile(href, environmentId, list, activity);
+        if (!active() || router.state.location !== location) return;
+        if (destination) opened = openPr(event, destination, undefined, environmentId ?? undefined);
+      }
       if (kind === "linear" && linear && environmentId) {
         const result = await connections({ environmentId, input: {} });
         if (!active() || router.state.location !== location) return;
