@@ -24,6 +24,8 @@ import {
   useSlackSettle,
 } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
+import { slackTarget } from "./format";
+import { useStored } from "./stored";
 import { useReads } from "./reads";
 import {
   syncedSend,
@@ -37,6 +39,7 @@ import {
   filters,
   inPane,
   keepUnreadActive,
+  hasNewUnread,
   type Pane,
   type Preferences,
 } from "./inbox";
@@ -113,7 +116,7 @@ function rows(data: Snapshot, pending: Outgoing[]) {
           title: roomTitle(channel, key !== channel.id),
           preview,
           latest:
-            Number(messages[0].latest_reply) > Number(last.ts)
+            key !== channel.id && Number(messages[0].latest_reply) > Number(last.ts)
               ? messages[0].latest_reply!
               : last.ts,
         };
@@ -385,20 +388,37 @@ function useInbox() {
   const muted = new Set(mutedIds);
   type Row = ReturnType<typeof rows>[number];
   const activeKey = key + ":active.v2";
-  const [changes, setChanges] = useState<Record<string, ReadonlySet<string>>>({});
-  const baseline = useMemo(
+  const [membership, saveMembership] = useStored<Record<string, string>>(
+    snapshot ? key + ":membership.v3" : "",
     () =>
-      changes[activeKey] ?? new Set<string>(JSON.parse(localStorage.getItem(activeKey) ?? "[]")),
-    [activeKey, changes],
+      Object.fromEntries(
+        (JSON.parse(localStorage.getItem(activeKey) ?? "[]") as string[]).map((id) => [
+          id,
+          "active",
+        ]),
+      ),
+  );
+  const baseline = useMemo(
+    () => new Set(Object.keys(membership).filter((id) => membership[id] === "active")),
+    [membership],
   );
   function isRead(row: Row | undefined) {
     return !!row && !row.messages.some((m) => reads.unread(row.channel.id, m.ts));
   }
-  const activeRows = keepUnreadActive(baseline, all, isRead);
-  if (activeRows !== baseline) setChanges({ ...changes, [activeKey]: activeRows });
+  const activeRows = keepUnreadActive(
+    baseline,
+    all,
+    (row) =>
+      !hasNewUnread(row.messages, membership[row.id], (ts) => reads.unread(row.channel.id, ts)),
+  );
   useEffect(() => {
-    if (snapshot) localStorage.setItem(activeKey, JSON.stringify([...activeRows]));
-  }, [activeKey, activeRows, !!snapshot]);
+    if (activeRows === baseline) return;
+    saveMembership((current) => {
+      for (const id of activeRows)
+        if (!baseline.has(id) && current[id] === membership[id]) current[id] = "active";
+      return current;
+    });
+  }, [activeRows, baseline, membership, saveMembership]);
   function isSettled(row: Row) {
     return !activeRows.has(row.id);
   }
@@ -415,10 +435,7 @@ function useInbox() {
           cancel: !settled,
         }).catch(() => setError("Couldn’t update the Slack browser sync queue."));
     }
-    const next = new Set(activeRows);
-    if (settled) next.delete(row.id);
-    else next.add(row.id);
-    setChanges({ ...changes, [activeKey]: next });
+    saveMembership((current) => ({ ...current, [row.id]: settled ? row.latest : "active" }));
   }
   function toggleMute(id: string) {
     persist(prefs, ids, muted.has(id) ? mutedIds.filter((x) => x !== id) : [...mutedIds, id]);
@@ -542,8 +559,35 @@ export function useSlackLinkSettings() {
     setEnabled: state?.setTimestampLinks,
   };
 }
+async function openSlackTarget(state: Inbox, ref: NonNullable<ReturnType<typeof slackTarget>>) {
+  const room = state.snapshot?.channels.find((c) => c.id === ref.channel);
+  if (!room) throw Error("unknown_channel");
+  const target = findMessageRow(state.all, room.id, ref.ts);
+  const root = target?.threadRoot ?? ref.root ?? ref.ts;
+  await openHit(
+    room,
+    target?.id ?? room.id + ":" + root,
+    { ...ref, root },
+    state.api,
+    state.refresh,
+    state.select,
+  );
+}
 export function SlackProvider({ children }: { children: ReactNode }) {
   const state = useInbox();
+  useEffect(() => {
+    if (!state.snapshot || state.externalThreads) return;
+    function open(event: Event) {
+      const { href, fallback } = (event as CustomEvent<{ href: string; fallback: () => void }>)
+        .detail;
+      const ref = slackTarget(href);
+      if (!ref || !state.snapshot?.channels.some((room) => room.id === ref.channel)) return;
+      event.preventDefault();
+      void openSlackTarget(state, ref).catch(fallback);
+    }
+    window.addEventListener("t3-slack-open-message", open);
+    return () => window.removeEventListener("t3-slack-open-message", open);
+  }, [state]);
   return <Context.Provider value={state}>{children}</Context.Provider>;
 }
 function AddPeople({
@@ -779,20 +823,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
         replies={timeline?.replies}
         timestampLinks={state.timestampLinks}
         externalThreads={state.externalThreads}
-        openThread={async (ref) => {
-          const room = snapshot.channels.find((c) => c.id === ref.channel);
-          if (!room) throw Error("unknown_channel");
-          const target = findMessageRow(all, room.id, ref.ts);
-          const root = target?.threadRoot ?? ref.root ?? ref.ts;
-          await openHit(
-            room,
-            target?.id ?? room.id + ":" + root,
-            { ...ref, root },
-            state.api,
-            state.refresh,
-            select,
-          );
-        }}
+        openThread={(ref) => openSlackTarget(state, ref)}
         drafts={state.drafts}
         saved={snapshot.drafts}
         draftError={state.outbox.draftError}
@@ -829,8 +860,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
         )}
         mark={(ts, value) => {
           const owner = timeline?.replies.has(ts) ? findMessageRow(all, row.channel.id, ts) : row;
-          if (owner && value === "unread" && (owner.threadRoot || state.isSettled(owner)))
-            state.reopen(owner);
+          if (owner && value === "unread") state.reopen(owner);
           reads.mark(row.channel.id, ts, value);
         }}
       />
@@ -1041,16 +1071,16 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
     const activity = messages.map((m) => ({ author: m.user || "", mentions: mentions(m) }));
     const settled =
       !!row &&
-      (muted.has(channel.id)
-        ? !activity.some((m, i) =>
+      (isSettled(row) ||
+        (muted.has(channel.id) &&
+          !activity.some((m, i) =>
             visibleUnread(
               reads.unread(channel.id, messages[i].ts),
               true,
               m.mentions,
               snapshot!.viewer,
             ),
-          )
-        : isSettled(row));
+          )));
     return inPane(
       { direct: channel.direct, settled, messages: activity },
       pane,

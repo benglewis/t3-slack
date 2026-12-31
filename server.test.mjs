@@ -939,3 +939,60 @@ test("invite only known users into channels and hand DM membership to Slack", as
   await dispatch("invitePeople", { channel: "C1", users: ["U2", "U3"] });
   assert.deepEqual(invites, [{ channel: "C1", users: "U2,U3" }]);
 });
+
+test("preview approval is explicit, destination-bound, single-use and expires", async () => {
+  let time = 0;
+  const shares = [];
+  const dispatch = companion(
+    async (method) => {
+      switch (method) {
+        case "auth.test":
+          return { team_id: "T1", user_id: "U1" };
+        case "users.conversations":
+          return { channels: [] };
+        case "users.list":
+          return { members: [] };
+        case "emoji.list":
+          return { emoji: {} };
+        case "chat.postMessage":
+          return { ok: true, ts: "1700000001.000002", channel: "C2" };
+        default:
+          assert.fail(method);
+      }
+    },
+    {
+      now: () => time,
+      browser: {
+        start() {},
+        share: async (_, item) => {
+          shares.push(item);
+          return true;
+        },
+      },
+    },
+  );
+  await dispatch("snapshot");
+  const forward = () =>
+    dispatch("chat.postMessage", {
+      channel: "C2",
+      text: "note\nhttps://example.slack.com/archives/C1/p1700000000000001",
+      unfurl_links: true,
+    });
+  const { previewId: id } = await forward();
+  assert.equal(shares.length, 0);
+  await dispatch("showPreview", { id, channel: "C3" });
+  assert.deepEqual(shares, [
+    {
+      host: "example.slack.com",
+      source: "/archives/C1/p1700000000000001",
+      channel: "C2",
+      ts: "1700000001.000002",
+      expires: 600000,
+    },
+  ]);
+  await assert.rejects(dispatch("showPreview", { id }), /forward_expired/);
+  const next = await forward();
+  time = 600001;
+  await assert.rejects(dispatch("showPreview", { id: next.previewId }), /forward_expired/);
+  assert.equal(shares.length, 1);
+});

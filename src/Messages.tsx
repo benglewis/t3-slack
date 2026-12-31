@@ -90,6 +90,7 @@ interface Props {
     ok: boolean;
     error?: string;
     permalink?: string;
+    previewId?: string;
     presence?: string;
     image?: Blob;
   }>;
@@ -698,6 +699,32 @@ export default function Messages(p: Props) {
     setQuery("");
     requestAnimationFrame(() => el.focus());
   }
+  const [approval, setApproval] = useState<{
+    id: string;
+    destination: string;
+    source: string;
+    status?: string;
+  }>();
+  async function sharePreview() {
+    if (!approval) return;
+    setApproval({ ...approval, status: "Checking Slack…" });
+    try {
+      await call("showPreview", { id: approval.id });
+      setApproval((current) =>
+        current?.id === approval.id
+          ? { ...approval, status: "Clicked Show preview in Slack." }
+          : current,
+      );
+    } catch (err) {
+      const status =
+        err instanceof Error && err.message === "browser_login_required"
+          ? "Sign in with browser-login first."
+          : err instanceof Error && err.message === "browser_busy"
+            ? "Browser busy. Try again shortly."
+            : "Couldn’t confirm the preview. Check the forwarded message in Slack.";
+      setApproval((current) => (current?.id === approval.id ? { ...approval, status } : current));
+    }
+  }
   function popup(label: string, id: string, m?: SlackMessage) {
     return (
       <Picker
@@ -720,7 +747,20 @@ export default function Messages(p: Props) {
                     channel,
                     message_ts: m.ts,
                   });
-                  await call("chat.postMessage", forwardMessage(destination, note, permalink));
+                  const { previewId } = await call(
+                    "chat.postMessage",
+                    forwardMessage(destination, note, permalink),
+                  );
+                  const room = p.channels.find((c) => c.id === destination);
+                  setApproval(
+                    previewId && room
+                      ? {
+                          id: previewId,
+                          destination: (room.direct ? "" : "#") + room.name,
+                          source: m.ts,
+                        }
+                      : undefined,
+                  );
                 })
               }
             />
@@ -944,6 +984,40 @@ export default function Messages(p: Props) {
     <>
       {p.header(renderAuthor)}
       <div className="sl-messages" ref={timeline}>
+        {approval && (
+          <div
+            className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-base"
+            role="status"
+          >
+            <span>
+              Forwarded to <strong>{approval.destination}</strong>. Showing the preview can reveal
+              the original message to everyone there.
+            </span>
+            <bdi className="w-full truncate text-muted-foreground">
+              {displayNames(
+                p.messages.find((m) => m.ts === approval.source)?.text ?? "Attachment",
+                p.users,
+              )}
+            </bdi>
+            {approval.status && <span>{approval.status}</span>}
+            {(!approval.status || approval.status.startsWith("Browser busy")) && (
+              <button
+                type="button"
+                className="rounded-md border border-border px-3 py-1 hover:bg-accent"
+                onClick={() => void sharePreview()}
+              >
+                Show preview
+              </button>
+            )}
+            <button
+              type="button"
+              className="rounded-md px-3 py-1 hover:bg-accent"
+              onClick={() => setApproval(undefined)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         <dialog
           ref={dialog}
           className="sl-delete"

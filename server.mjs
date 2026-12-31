@@ -736,8 +736,16 @@ export function companion(
       replies.some((m) => m.ts === ts)
     );
   }
+  const forwards = new Map();
   browser?.start(currentReply);
   return async (method, params = {}) => {
+    if (method === "showPreview") {
+      const item = forwards.get(params.id);
+      if (!item || item.expires <= now() || !identity || !browser) throw Error("forward_expired");
+      if (!(await browser.share(identity, item))) throw Error("preview_not_found");
+      forwards.delete(params.id);
+      return { ok: true };
+    }
     if (method === "threadRead") {
       const { channel, root, ts, cancel } = params;
       const row = channels.get(channel);
@@ -1079,6 +1087,31 @@ export function companion(
       }
     } else if (method !== "chat.getPermalink" && method !== "chat.scheduleMessage") {
       void refresh(params.channel, true);
+    }
+    if (
+      method === "chat.postMessage" &&
+      params.unfurl_links === true &&
+      typeof params.text === "string" &&
+      result.ts &&
+      result.channel === params.channel
+    ) {
+      const link = URL.parse(params.text?.split("\n").at(-1) ?? "");
+      if (
+        link &&
+        /^https:\/\/[\w-]+\.slack\.com$/.test(link.origin) &&
+        /^\/archives\/[CDG][A-Z0-9]+\/p\d{16}$/.test(link.pathname)
+      ) {
+        const id = randomBytes(18).toString("base64url");
+        if (forwards.size >= 100) forwards.delete(forwards.keys().next().value);
+        forwards.set(id, {
+          host: link.hostname,
+          source: link.pathname,
+          channel: result.channel,
+          ts: result.ts,
+          expires: now() + 600000,
+        });
+        return { ...result, previewId: id };
+      }
     }
     return result;
   };

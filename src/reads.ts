@@ -8,36 +8,25 @@ import {
   type Marks,
 } from "./readState";
 
-function load(key: string): Marks {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? "{}") ?? {};
-  } catch {
-    return {};
-  }
-}
-
+import { useStored } from "./stored";
 export function useReads(
   snapshot: Snapshot | null,
   api: (method: string, params: object) => Promise<unknown>,
 ) {
   const key = snapshot ? readKey(snapshot) : "";
-  const [account, setAccount] = useState(() => ({ key, marks: load(key) }));
+  const [marks, save] = useStored<Marks>(key, () => ({}));
   const [syncError, setError] = useState<string | null>(null);
-  if (account.key !== key) setAccount({ key, marks: load(key) });
-  const { marks } = account;
+  function update(fn: (marks: Marks) => Marks) {
+    try {
+      save(fn);
+    } catch {
+      setError("Slack read marks couldn't be saved on this device.");
+    }
+  }
   const plan = useMemo(() => readPlan(snapshot, marks), [snapshot, marks]);
   const sync = useEffectEvent(() => {
     return { api, plan };
   });
-
-  useEffect(() => {
-    if (!key) return;
-    try {
-      localStorage.setItem(key, JSON.stringify(marks));
-    } catch {
-      setError("Slack read marks couldn't be saved on this device.");
-    }
-  }, [key, marks]);
 
   useEffect(() => {
     if (!key) return;
@@ -69,14 +58,10 @@ export function useReads(
   return {
     unread: (id: string, ts: string) => plan.unread.get(id)?.has(ts) ?? false,
     settle(id: string, messages: readonly { ts: string }[]) {
-      setAccount((current) =>
-        current.key === key ? { key, marks: settleMessages(current.marks, id, messages) } : current,
-      );
+      update((current) => settleMessages(current, id, messages));
     },
     mark(id: string, ts: string, value: "seen" | "unread") {
-      setAccount((current) =>
-        current.key === key ? { key, marks: updateMark(current.marks, id, ts, value) } : current,
-      );
+      update((current) => updateMark(current, id, ts, value));
     },
     syncError,
   };

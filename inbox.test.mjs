@@ -268,3 +268,20 @@ test("palette prioritizes people, group DMs and channels before discussions", ()
     [0, 1, 2, 3, 3, 3],
   );
 });
+
+import { hasNewUnread } from "./src/inbox.ts";
+test("settlement ignores backfilled replies and newer read activity until a new unread arrives", () => {
+  const messages = [{ ts: "10" }, { ts: "12" }, { ts: "13" }];
+  assert.equal(
+    hasNewUnread(messages, "12", (ts) => ts === "10"),
+    false,
+  );
+  assert.equal(
+    hasNewUnread(messages, "12", (ts) => ts === "13"),
+    true,
+  );
+  assert.equal(
+    hasNewUnread(messages, undefined, (ts) => ts === "10"),
+    true,
+  );
+});

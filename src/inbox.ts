@@ -20,6 +20,14 @@ export interface Conversation {
   messages: readonly Activity[];
 }
 
+export function hasNewUnread(
+  messages: readonly { ts: string }[],
+  through: string | undefined,
+  unread: (ts: string) => boolean,
+) {
+  return messages.some((m) => (!through || Number(m.ts) > Number(through)) && unread(m.ts));
+}
+
 export function keepUnreadActive<T extends { id: string }>(
   baseline: ReadonlySet<string>,
   rows: readonly T[],

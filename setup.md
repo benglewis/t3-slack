@@ -107,3 +107,7 @@ Only explicitly settling a discussion with a complete set of loaded replies queu
 The worker needs one visible matching reply timestamp link and one English **Mark as read** button in its notification. Hidden items, ambiguous matches, newer replies and unsupported layouts can be skipped. Regular conversation read sync continues independently. This is experimental. Slack may change its UI, and opening Slack can affect read state depending on your preferences. Confirm your organization allows UI automation before enabling it.
 
 The profile is separate from T3's browser and uses Playwright's private connection. It is accessible to processes with the same OS account permissions. Treat the profile as sensitive.
+
+### Share a forwarded message preview
+
+After forwarding, choose **Show preview** within ten minutes only if everyone in the destination may see the original message. This uses the dedicated Chrome profile configured with `node service.mjs browser-login`. Opening the destination can mark messages read. T3 clicks only a matching English preview control on the exact forwarded message. If Slack already expanded the link or the prompt is missing or ambiguous, check the message in Slack.

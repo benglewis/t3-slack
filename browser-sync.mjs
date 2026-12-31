@@ -176,8 +176,87 @@ export async function markNotification(page, config, item, enabled) {
   return clicked;
 }
 
+export async function approvePreview(page, cfg, item, enabled) {
+  const { channel, ts, source } = item;
+  const route = "/client/" + cfg.team + "/" + channel;
+  const expected = "/archives/" + channel + "/p" + ts.replace(".", "");
+  const selector =
+    '[data-qa="message_container"],.c-message_kit__message,[data-qa="virtual-list-item"],[role="listitem"]';
+  const prompt = /^(show preview|show a preview|share preview|show message preview)$/i;
+  const buttons = page.getByRole("button", { name: prompt });
+  await buttons
+    .first()
+    .waitFor({ state: "visible", timeout: 6500 })
+    .catch(() => {});
+  if (!enabled()) return false;
+  const clicked = await buttons.evaluateAll(
+    (nodes, { route, expected, source, selector, timestampSelector, host }) => {
+      if (location.origin !== "https://app.slack.com" || location.pathname !== route) return false;
+      const matches = nodes.filter((button) => {
+        if (
+          !button.getClientRects().length ||
+          button.disabled ||
+          button.getAttribute("aria-disabled") === "true"
+        )
+          return false;
+        const row = button.closest(selector);
+        if (
+          !row ||
+          button.closest('[data-qa="block_actions"],.c-message_attachment,.p-block_kit_renderer')
+        )
+          return false;
+        const anchors = Array.from(row.querySelectorAll('a[href*="/archives/"]'));
+        if (
+          anchors.length !== 2 ||
+          !anchors.every((a) => a.getClientRects().length && a.origin === "https://" + host)
+        )
+          return false;
+        return (
+          anchors.some((a) => a.matches(timestampSelector) && a.pathname === expected) &&
+          anchors.some((a) => !a.matches(timestampSelector) && a.pathname === source)
+        );
+      });
+      if (matches.length !== 1) return false;
+      matches[0].click();
+      return true;
+    },
+    { route, expected, source, selector, timestampSelector, host: cfg.host },
+  );
+  if (clicked) await page.waitForTimeout(1200);
+  return clicked;
+}
+
 export function browserWorker(dir, store, launch = launchProfile, now = Date.now) {
   let busy = false;
+  async function share(identity, item) {
+    const cfg = store.read("config");
+    if (!cfg || cfg.team !== identity.team || cfg.viewer !== identity.viewer)
+      throw Error("browser_login_required");
+    if (busy) throw Error("browser_busy");
+    if (
+      item.host !== cfg.host ||
+      !/^[CDG][A-Z0-9]+$/.test(item.channel) ||
+      !/^\d{10}\.\d{6}$/.test(item.ts) ||
+      !/^\/archives\/[CDG][A-Z0-9]+\/p\d{16}$/.test(item.source)
+    )
+      throw Error("invalid_forward");
+    busy = true;
+    let context, timer;
+    try {
+      context = await launch(dir, true);
+      timer = setTimeout(() => void context.close().catch(() => {}), 18000);
+      const page = context.pages()[0] ?? (await context.newPage());
+      await page.goto("https://app.slack.com/client/" + cfg.team + "/" + item.channel, {
+        waitUntil: "domcontentloaded",
+        timeout: 10000,
+      });
+      return await approvePreview(page, cfg, item, () => store.read("config")?.id === cfg.id);
+    } finally {
+      clearTimeout(timer);
+      await context?.close().catch(() => {});
+      busy = false;
+    }
+  }
   function enqueue(identity, item, cancel = false) {
     const cfg = store.read("config");
     if (!cfg || cfg.team !== identity.team || cfg.viewer !== identity.viewer) return false;
@@ -255,6 +334,7 @@ export function browserWorker(dir, store, launch = launchProfile, now = Date.now
   }
   return {
     enqueue,
+    share,
     run,
     start(currentReply) {
       setInterval(() => void run(currentReply).catch(() => {}), interval).unref();

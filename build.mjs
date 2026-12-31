@@ -71,6 +71,24 @@ const checked = await transform(code, {
 if (checked.code.includes("__UNBOUND_SLACK_COUNT__"))
   throw Error("Unbound Slack snooze count in Sidebar");
 const sidebar = code;
+const markdown = resolve(dir, "ChatMarkdown.tsx");
+code = readFileSync(markdown, "utf8");
+if (!code.includes("t3-slack-open-message")) {
+  const anchor = "            if (isSameDocumentLink && href) {";
+  insert(
+    anchor,
+    `            if (href && href.includes(".slack.com/archives/") && !event.defaultPrevented && event.button===0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              const request=new CustomEvent("t3-slack-open-message",{cancelable:true,detail:{href,fallback:()=>void openExternalLink(href)}});
+              if(!event.currentTarget.ownerDocument.defaultView?.dispatchEvent(request) && request.defaultPrevented){
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
+            }
+` + anchor,
+  );
+  writeFileSync(markdown, code);
+}
 const layout = resolve(dir, "AppSidebarLayout.tsx");
 code = readFileSync(layout, "utf8");
 if (!code.includes('from "./SlackInbox.js"')) {
