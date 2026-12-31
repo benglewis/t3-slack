@@ -360,3 +360,83 @@ export function appendSlackPrompt(previous: string, forward: string) {
         forward
     : forward;
 }
+
+export type PreviewSource = {
+  title?: string;
+  title_link?: string;
+  original_url?: string;
+  from_url?: string;
+  fields?: { title?: string; value?: string }[];
+  blocks?: unknown[];
+  text?: string;
+  fallback?: string;
+};
+
+export function ticketPreview(source: PreviewSource) {
+  const details = new Map<string, string>();
+  const lines = new Set<string>();
+  const clean = (s: string) => s.replace(/\*([^*\n]+)\*/g, "$1").trim();
+  function add(label: string, value: string) {
+    const key = clean(label).replace(/:$/, "").trim();
+    if (key && value.trim()) details.set(key, clean(value));
+  }
+  function read(raw: unknown) {
+    if (typeof raw !== "string") return;
+    const text = clean(raw);
+    const field = text.match(
+      /^(status|state|assignees?|project|team|priority|labels?|milestone|reviewers?|repository)\s*(?::|\n)\s*([\s\S]+)/i,
+    );
+    if (field) add(field[1], field[2]);
+    else if (text) lines.add(text);
+  }
+  for (const field of source.fields ?? []) {
+    if (field.title && field.value) add(field.title, field.value);
+    else read(field.value);
+  }
+  type Item = { text?: string; alt_text?: string };
+  for (const block of (source.blocks ?? []) as {
+    type: string;
+    text?: Item | string;
+    fields?: Item[];
+    elements?: Item[];
+  }[]) {
+    if (block.type === "section" || block.type === "header" || block.type === "markdown") {
+      read(typeof block.text === "string" ? block.text : block.text?.text);
+      for (const field of block.fields ?? []) read(field.text);
+    }
+    if (block.type === "context") {
+      for (const item of block.elements ?? []) read(item.text ?? item.alt_text);
+    }
+  }
+  const candidates = [source.original_url, source.from_url, source.title_link];
+  for (const line of lines)
+    candidates.push(...(line.match(/https:\/\/(?:linear\.app|github\.com)\/[^\s<>|]+/g) ?? []));
+  const url = candidates.find(
+    (s): s is string =>
+      !!s &&
+      /^https:\/\/(?:linear\.app\/[^/]+\/issue\/[\w]+-\d+|github\.com\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+)(?:[/?#]|$)/i.test(
+        s,
+      ),
+  );
+  if (!url) return;
+  const label = linkLabel(url);
+  const [number, slug] = label.split(" · ");
+  let title = source.title;
+  for (const line of lines) {
+    const match = line.match(/^<([^|>]+)\|([^>]+)>$/);
+    if (match && match[1] === url) {
+      title ||= match[2];
+      lines.delete(line);
+    }
+  }
+  if (source.text) read(source.text);
+  if (!title && !lines.size && !details.size) read(source.fallback);
+  if (title) lines.delete(title);
+  const heading = title || slug || "";
+  return {
+    url,
+    heading: heading.includes(number) ? heading : [number, heading].filter(Boolean).join(" · "),
+    lines: [...lines],
+    fields: [...details],
+  };
+}

@@ -509,6 +509,16 @@ test("socket envelopes are acknowledged, and only the affected channel is refres
   await poll();
   assert.deepEqual(ack, [{ envelope_id: "E" }]);
   assert.deepEqual(calls, ["C", "D", "D"]);
+  notify({
+    team_id: "T",
+    event: {
+      channel: "D",
+      subtype: "message_changed",
+      message: { ts: "1", text: "revised", edited: { ts: "3" } },
+    },
+  });
+  const changed = await dispatch("snapshot");
+  assert.equal(changed.channels.find((c) => c.id === "D").messages[0].text, "revised");
   assert.ok(
     pollDelay({ messages: [] }, false, clock) >
       pollDelay({ messages: [{ ts: String(clock / 1000) }] }, false, clock),
@@ -1022,10 +1032,16 @@ test("a focused older DM thread refreshes while another room is stalled and coal
           calls++;
           if (calls === 1) return { messages: [parent, { ts: "2", thread_ts: "1" }] };
           assert.equal(p.ts, "1");
-          assert.equal(p.oldest, "2");
+          assert.equal(p.oldest, undefined);
           return {
             messages: [
               { ...parent, reply_count: 2, latest_reply: "5" },
+              {
+                ts: "2",
+                thread_ts: "1",
+                text: calls === 2 ? "updated" : "edited again",
+                edited: { ts: calls === 2 ? "4.5" : "6" },
+              },
               { ts: "5", thread_ts: "1" },
             ],
           };
@@ -1043,7 +1059,19 @@ test("a focused older DM thread refreshes while another room is stalled and coal
   await new Promise((resolve) => setImmediate(resolve));
   const next = await dispatch("snapshot", { focus, since: first.revision });
   assert.equal(next.channels.find((c) => c.id === "D").messages.at(-1).ts, "5");
-  assert.equal(calls, 2);
+  assert.equal(
+    next.channels.find((c) => c.id === "D").messages.find((m) => m.ts === "2").text,
+    "updated",
+  );
+  clock += 6500;
+  await dispatch("snapshot", { focus });
+  await new Promise((resolve) => setImmediate(resolve));
+  const edited = await dispatch("snapshot", { focus, since: next.revision });
+  assert.equal(
+    edited.channels.find((c) => c.id === "D").messages.find((m) => m.ts === "2").text,
+    "edited again",
+  );
+  assert.equal(calls, 3);
   gate.resolve();
   await new Promise((resolve) => setImmediate(resolve));
 });

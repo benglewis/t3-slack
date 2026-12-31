@@ -143,3 +143,53 @@ export function membershipText(
     ? main + " Also, " + extra.map((id) => "<@" + id + ">").join(", ") + " joined."
     : main;
 }
+
+export function pastedMentions(
+  text: string,
+  users: Record<string, string>,
+  profiles?: Record<string, { handle?: string }>,
+) {
+  const names = new Map<string, string | null>();
+  let longest = 0;
+  for (const [id, display] of Object.entries(users)) {
+    for (const name of [display, profiles?.[id]?.handle]) {
+      if (!name || name === id) continue;
+      const key = name.toLowerCase();
+      longest = Math.max(longest, name.length);
+      names.set(key, names.has(key) && names.get(key) !== id ? null : id);
+    }
+  }
+  const bindings: Binding[] = [];
+  const tokens =
+    /```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/\S+|<@([UW][A-Z0-9]+)(?:\|[^>]+)?>|(?<![^\s([{“"'!,:;])@/gu;
+  const result = text.replace(/\r\n?/g, "\n");
+  let output = "",
+    offset = 0;
+  for (const match of result.matchAll(tokens)) {
+    const start = match.index;
+    if (start < offset || (!match[1] && match[0] !== "@")) continue;
+    let id = match[1],
+      end = start + match[0].length;
+    if (!id) {
+      const tail = result.slice(start + 1, start + 1 + longest);
+      for (let size = tail.length; size > 0; size--) {
+        const rest = result.slice(start + 1 + size);
+        if (/^[\p{L}\p{M}\p{N}_+@-]|^\.[\p{L}\p{N}]/u.test(rest)) continue;
+        const found = names.get(tail.slice(0, size).toLowerCase());
+        if (found === undefined) continue;
+        if (found) {
+          id = found;
+          end = start + 1 + size;
+        }
+        break;
+      }
+    }
+    if (!id || !users[id]) continue;
+    output += result.slice(offset, start);
+    const label = "@" + users[id];
+    bindings.push({ start: output.length, label, id });
+    output += label;
+    offset = end;
+  }
+  return { text: output + result.slice(offset), bindings };
+}

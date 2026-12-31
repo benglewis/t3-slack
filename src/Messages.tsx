@@ -13,6 +13,7 @@ import {
   isMembershipNotice,
   membershipText,
   mentionAt,
+  pastedMentions,
 } from "./mentions";
 import { useMemo, useEffect } from "react";
 import {
@@ -36,6 +37,8 @@ import {
   richText,
   markdown,
   linkLabel,
+  ticketPreview,
+  type PreviewSource,
   messageLines,
   messageButtons,
   type Part,
@@ -44,6 +47,7 @@ import "./messages.css";
 
 import type { DraftStore, Outgoing } from "./Sidebar";
 export interface SlackMessage {
+  edited?: { ts: string };
   subtype?: string;
   inviter?: string;
   client_msg_id?: string;
@@ -56,18 +60,12 @@ export interface SlackMessage {
   latest_reply?: string;
   blocks?: Part[];
   reactions?: { name: string; count: number; users?: string[] }[];
-  attachments?: {
+  attachments?: (PreviewSource & {
     blocks?: Part[];
     actions?: unknown[];
     author_name?: string;
     author_id?: string;
-    title?: string;
-    title_link?: string;
-    from_url?: string;
-    original_url?: string;
-    text?: string;
-    fallback?: string;
-  }[];
+  })[];
   files?: { id?: string; mimetype?: string; name?: string; permalink?: string }[];
 }
 import { recentEmoji, withReaction } from "./inbox";
@@ -493,6 +491,27 @@ export default function Messages(p: Props) {
       if (b.style.code) value = <code dir="ltr">{value}</code>;
     }
     return <span key={key}>{value}</span>;
+  }
+
+  function ticketCard(card: NonNullable<ReturnType<typeof ticketPreview>>) {
+    return (
+      <div className="sl-ticket">
+        <strong dir="auto">{messageLink(card.url, decodeSlackText(card.heading))}</strong>
+        {card.lines.map((line) => (
+          <div key={line}>{fallback(line)}</div>
+        ))}
+        {!!card.fields.length && (
+          <dl>
+            {card.fields.map(([name, value]) => (
+              <div key={name}>
+                <dt>{decodeSlackText(name)}</dt>
+                <dd>{fallback(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+    );
   }
 
   function fallback(text: string) {
@@ -951,6 +970,11 @@ export default function Messages(p: Props) {
             const replies = p.replies?.get(m.ts);
             const author = (m.user && p.users[m.user]) || m.username || m.user || "Slack";
             const notice = isMembershipNotice(m.subtype);
+            const appCard =
+              !m.attachments?.length &&
+              m.blocks?.some((b) => b.type === "section" || b.type === "header")
+                ? ticketPreview({ blocks: m.blocks })
+                : undefined;
             const rich = m.blocks?.filter((b) => b.type === "rich_text");
             return (
               <article
@@ -1003,10 +1027,22 @@ export default function Messages(p: Props) {
                       <MessageAuthorHeading>{author}</MessageAuthorHeading>
                       {renderAuthor(m.user, author)}
                       {!local && timestamp(channel, m.ts)}
+                      {m.edited?.ts && (
+                        <span
+                          className="text-muted-foreground text-xs"
+                          title={new Date(Number(m.edited.ts) * 1000).toLocaleString()}
+                        >
+                          (edited)
+                        </span>
+                      )}
                       {!local && p.unread(m.ts) && <span className="sl-unread">Unread</span>}
                     </header>
                     <div className="sl-body" data-thread-find-text="">
-                      {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
+                      {rich?.length
+                        ? rich.map(part)
+                        : appCard
+                          ? ticketCard(appCard)
+                          : fallback(m.text ?? "")}
                     </div>
                   </>
                 )}
@@ -1026,6 +1062,14 @@ export default function Messages(p: Props) {
                   const url = a.from_url ?? a.original_url ?? a.title_link;
                   const ref = url && slackTarget(url);
                   if (ref && cards.has(ref.channel + ":" + ref.ts)) return null;
+                  const card = ticketPreview(a);
+                  if (card)
+                    return (
+                      <blockquote key={i}>
+                        {ticketCard(card)}
+                        {buttons(a, m.ts)}
+                      </blockquote>
+                    );
                   const author = p.users[a.author_id ?? ""] || a.author_name;
                   return (
                     <blockquote className={ref ? "sl-forward-card" : undefined} key={i}>
@@ -1300,7 +1344,7 @@ export default function Messages(p: Props) {
   );
 }
 
-export type Directory = Pick<Props, "users" | "avatars" | "emoji" | "team" | "viewer">;
+export type Directory = Pick<Props, "users" | "profiles" | "avatars" | "emoji" | "team" | "viewer">;
 function useSlackComposer(
   p: Directory,
   draft: string,
@@ -1525,7 +1569,8 @@ function useSlackComposer(
         }}
         onKeyDownCapture={(e) => {
           if (
-            !options.length ||
+            e.defaultPrevented ||
+            !e.currentTarget.contains(e.target as Node) ||
             e.nativeEvent.isComposing ||
             e.metaKey ||
             e.ctrlKey ||
@@ -1533,6 +1578,25 @@ function useSlackComposer(
             e.shiftKey
           )
             return;
+          if (!options.length) {
+            if (e.key !== "Escape" || picker || busy) return;
+            const target = e.target as HTMLElement;
+            const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>(
+              ".sl-compose button[data-sl-dismiss]:enabled",
+            );
+            const dismiss =
+              target
+                .closest(".sl-file")
+                ?.querySelector<HTMLButtonElement>("button[data-sl-dismiss]:enabled") ??
+              Array.from(buttons).find((button) => button.contains(target)) ??
+              buttons[buttons.length - 1];
+            if (!dismiss) return;
+            e.preventDefault();
+            e.stopPropagation();
+            dismiss.click();
+            requestAnimationFrame(() => input.current?.focus());
+            return;
+          }
           if (!["ArrowDown", "ArrowUp", "Escape", "Enter", "Tab"].includes(e.key)) return;
           e.preventDefault();
           e.stopPropagation();
@@ -1575,7 +1639,36 @@ function useSlackComposer(
             ))}
           </div>
         )}
-        <div className="sl-compose" data-chat-composer-form="true" {...events}>
+        <div
+          className="sl-compose"
+          data-chat-composer-form="true"
+          {...events}
+          onPasteCapture={(event) => {
+            events?.onPasteCapture?.(event);
+            const editor = input.current;
+            if (
+              !editor ||
+              busy ||
+              event.defaultPrevented ||
+              !(event.target as HTMLElement).isContentEditable
+            )
+              return;
+            const raw = event.clipboardData.getData("text/plain");
+            if (!raw.includes("@")) return;
+            const pasted = pastedMentions(raw, p.users, p.profiles);
+            if (!pasted.bindings.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const { start, end } = editor.readSelectionRange();
+            const next = draft.slice(0, start) + pasted.text + draft.slice(end);
+            const caret = start + pasted.text.length;
+            editor.requestSelectionRange(next, { start: caret, end: caret });
+            setDraft(next, start);
+            for (const binding of pasted.bindings)
+              bound.current.push({ ...binding, start: start + binding.start });
+            complete(null);
+          }}
+        >
           {before}
           <Editor
             hasFiles={allowEmpty}

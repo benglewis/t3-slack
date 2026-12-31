@@ -255,6 +255,7 @@ function addMember(directory, u) {
   const avatar = profile.image_48 || profile.image_72 || profile.image_32 || profile.image_24;
   if (avatar) directory.avatars[u.id] = avatar;
   directory.profiles[u.id] = {
+    handle: u.name,
     title: profile.title,
     zone: u.tz,
     status: profile.status_text,
@@ -326,6 +327,16 @@ export function companion(
     const msg = e.message ?? e.previous_message ?? e;
     const ts = e.item?.ts ?? msg.ts;
     const root = msg.thread_ts ?? channels.get(id).messages.find((m) => m.ts === ts)?.thread_ts;
+    if (e.subtype === "message_changed" && e.message?.edited?.ts && ts) {
+      const row = channels.get(id);
+      const index = row.messages.findIndex((m) => m.ts === ts);
+      const old = row.messages[index];
+      if (old && Number(msg.edited.ts) > Number(old.edited?.ts ?? 0)) {
+        row.messages = row.messages.slice();
+        row.messages[index] = { ...old, ...msg, blocks: msg.blocks };
+        row.revision = ++revision;
+      }
+    }
     if (e.subtype === "message_deleted" && e.deleted_ts) {
       const row = channels.get(id);
       row.messages = row.messages.filter((m) => m.ts !== e.deleted_ts);
@@ -377,11 +388,13 @@ export function companion(
 
   const focusedAt = new Map();
   let foreground;
-  async function refreshReplies(row, root) {
+  async function refreshReplies(row, root, reopening) {
     const cached = row.messages.filter((m) => m.thread_ts === root && m.ts !== root);
     const parent = row.messages.find((m) => m.ts === root);
     if (!parent) return;
-    const oldest = cached.length === parent.reply_count ? cached.at(-1)?.ts : undefined;
+    // Revisit edits within the same API page budget on frequent polls.
+    const oldest =
+      !reopening && cached.length === parent.reply_count ? cached.at(-101)?.ts : undefined;
     const replies = await pages(call, "conversations.replies", "messages", {
       channel: row.id,
       ts: root,
@@ -414,7 +427,9 @@ export function companion(
     if (last !== undefined && now() - last < (live ? 30000 : 6000)) return;
     if (focusedAt.size >= 100) focusedAt.delete(focusedAt.keys().next().value);
     focusedAt.set(focus, now());
-    const work = root ? refreshReplies(row, root) : check(row);
+    const work = root
+      ? refreshReplies(row, root, last === undefined || now() - last > 60000)
+      : check(row, true);
     foreground = work
       .catch(() => {
         errors.set(id, "focus_refresh_failed");
@@ -465,11 +480,11 @@ export function companion(
     return work;
   }
 
-  async function check(row) {
+  async function check(row, focused = false) {
     await resolveGroup(row);
     const roots = dirty.get(row.id);
     dirty.delete(row.id);
-    const recent = !!roots || !full.has(row.id) || now() - full.get(row.id) >= 1800000;
+    const recent = focused || !!roots || !full.has(row.id) || now() - full.get(row.id) >= 1800000;
     await refresh(row.id, false, recent ? "recent" : "delta");
     checked.set(row.id, now());
     if (!errors.has(row.id)) {
@@ -662,6 +677,7 @@ export function companion(
     const saved = !identity ? cache?.read("directory") : undefined;
     if (
       saved?.identity?.profiles &&
+      saved.identity.hasHandles &&
       saved?.identity?.team === auth.team_id &&
       saved.identity.viewer === auth.user_id &&
       now() - saved.at < 3600000
@@ -684,6 +700,7 @@ export function companion(
         users: {},
         avatars: {},
         profiles: {},
+        hasHandles: true,
         emoji: emoji.emoji,
       };
       for (const member of members) {

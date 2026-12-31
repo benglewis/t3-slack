@@ -7,6 +7,7 @@ import {
   messageLines,
   richText,
   linkLabel,
+  ticketPreview,
   markdown,
 } from "./src/format.ts";
 
@@ -32,7 +33,13 @@ test("Slack blocks preserve lists, quotes, code and link labels", () => {
   assert.equal(linkLabel("https://linear.app/team/issue/T-1/foo-bar"), "T-1 · foo bar");
 });
 
-import { previewText, displayNames, editMentions, encodeMentions } from "./src/mentions.ts";
+import {
+  pastedMentions,
+  previewText,
+  displayNames,
+  editMentions,
+  encodeMentions,
+} from "./src/mentions.ts";
 import { slackTarget } from "./src/format.ts";
 test("display names preserve distinct Slack identities across insertions and edits", () => {
   const bindings = [];
@@ -208,4 +215,48 @@ test("conversation find keeps every matching post and nested reply within the se
   assert.equal(results[1].text, "ALPHA & @Pat");
   assert.equal(conversationHits(room, people, "@pat", [])[0].ts, "3");
   assert.deepEqual(conversationHits(room, people, " ", remote), []);
+});
+
+test("paste links unique handles and display names without guessing ambiguous users", () => {
+  const users = { U1: "Alex Kim", U2: "Zoë", U3: "Sam", U4: "Sam" };
+  const pasted = pastedMentions(
+    "Hi @ABC, @Alex Kim and @Zoë! <@U1> @Sam me@abc @abc.more `@abc` https://example.org/@abc",
+    users,
+    { U1: { handle: "abc" } },
+  );
+  assert.equal(
+    encodeMentions(pasted.text, pasted.bindings),
+    "Hi <@U1>, <@U1> and <@U2>! <@U1> @Sam me@abc @abc.more `@abc` https://example.org/@abc",
+  );
+});
+
+test("ticket previews preserve Slack attachment fields and Block Kit metadata", () => {
+  const url = "https://linear.app/team/issue/ABC-12/ship-it";
+  const card = ticketPreview({
+    blocks: [
+      {
+        type: "section",
+        text: { text: "*<" + url + "|ABC-12 Ship it>*" },
+        fields: [
+          { text: "*Status*\nIn Progress" },
+          { text: "*Assignee:* <@U1>" },
+          { text: "*Project*\nRelease" },
+        ],
+      },
+    ],
+  });
+  assert.equal(card.heading, "ABC-12 Ship it");
+  assert.deepEqual(card.fields, [
+    ["Status", "In Progress"],
+    ["Assignee", "<@U1>"],
+    ["Project", "Release"],
+  ]);
+  const pr = ticketPreview({
+    title_link: "https://github.com/org/repo/pull/12",
+    title: "Fix sync",
+    fields: [{ title: "State", value: "Merged" }],
+  });
+  assert.equal(pr.heading, "org/repo#12 · Fix sync");
+  assert.deepEqual(pr.fields, [["State", "Merged"]]);
+  assert.equal(ticketPreview({ title_link: "https://example.org/issues/12" }), undefined);
 });

@@ -98,6 +98,7 @@ export function Action({ label, ...props }) {
           size="icon-sm"
           variant={label === "Send" ? "default" : "ghost"}
           aria-label={label}
+          data-sl-dismiss={Icon === X ? "" : undefined}
           {...props}
         />
       }
