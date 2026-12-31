@@ -228,6 +228,36 @@ export async function approvePreview(page, cfg, item, enabled) {
 
 export function browserWorker(dir, store, launch = launchProfile, now = Date.now) {
   let busy = false;
+  async function agent(identity, item) {
+    const cfg = store.read("config");
+    if (!cfg || cfg.team !== identity.team || cfg.viewer !== identity.viewer)
+      throw Error("browser_login_required");
+    if (busy) throw Error("browser_busy");
+    if (
+      !/^[CDG][A-Z0-9]+$/.test(item.channel) ||
+      [item.root, item.ts].some((v) => v !== undefined && !/^\d{10}\.\d{6}$/.test(v))
+    )
+      throw Error("invalid_target");
+    busy = true;
+    let context, timer;
+    try {
+      context = await launch(dir, true);
+      timer = setTimeout(() => void context.close().catch(() => {}), 22000);
+      const page = context.pages()[0] ?? (await context.newPage());
+      return await agentAction(
+        page,
+        cfg,
+        { ...item, users: identity.users },
+        () => store.read("config")?.id === cfg.id,
+      );
+    } catch {
+      throw Error("agent_check_slack");
+    } finally {
+      clearTimeout(timer);
+      await context?.close().catch(() => {});
+      busy = false;
+    }
+  }
   async function share(identity, item) {
     const cfg = store.read("config");
     if (!cfg || cfg.team !== identity.team || cfg.viewer !== identity.viewer)
@@ -334,10 +364,133 @@ export function browserWorker(dir, store, launch = launchProfile, now = Date.now
   }
   return {
     enqueue,
+    agent,
     share,
     run,
     start(currentReply) {
       setInterval(() => void run(currentReply).catch(() => {}), interval).unref();
     },
   };
+}
+
+export function agentDestination(identity, row, text, root) {
+  const agent = (id) =>
+    identity.profiles?.[id]?.bot &&
+    /^(linear|claude)(?: ai| for slack)?$/i.test(identity.users[id]);
+  if (agent(row.user)) return true;
+  const ids = Array.from(text.matchAll(/<@([UW][A-Z0-9]+)>/g), (m) => m[1]);
+  if (ids.some(agent)) return true;
+  if (!root || ids.length) return false;
+  return row.messages.some((m) => (m.thread_ts || m.ts) === root && agent(m.user));
+}
+
+async function agentAction(page, cfg, item, enabled) {
+  const { channel, root, ts, text, users } = item;
+  const route = "/" + channel + (root ? "/thread/" + channel + "-" + root : "");
+  const valid = () => enabled() && workspaceRoute(page.url(), cfg.team) === route;
+  page.setDefaultTimeout(4500);
+  await page.goto("https://app.slack.com/client/" + cfg.team + route, {
+    waitUntil: "domcontentloaded",
+    timeout: 10000,
+  });
+  const pane = page
+    .locator(
+      root
+        ? '.p-threads_view:visible, [data-qa="thread_view"]:visible'
+        : ".p-workspace__primary_view:visible",
+    )
+    .first();
+  const row = (stamp) =>
+    pane.locator('[data-qa="message_container"]').filter({
+      has: page
+        .locator('a[href*="/archives/' + channel + "/p" + stamp.replace(".", "") + '"]')
+        .and(page.locator(timestampSelector)),
+    });
+  if (root) await row(root).waitFor({ state: "visible" });
+  if (ts) {
+    const cancel = row(ts).getByRole("button", {
+      name: /^(cancel|stop generating|stop response|cancel task)$/i,
+    });
+    await cancel.waitFor({ state: "visible" });
+    if (!valid() || (await cancel.count()) !== 1) throw Error("agent_target_mismatch");
+    await cancel.click({ timeout: 1500 });
+    await cancel.waitFor({ state: "hidden" });
+    return true;
+  }
+  const editor = pane.locator('.ql-editor[contenteditable="true"]:visible');
+  await editor.waitFor({ state: "visible" });
+  if (
+    !valid() ||
+    (await editor.count()) !== 1 ||
+    (await editor.innerText()).trim() ||
+    (await editor.locator("img,[data-member-id],.c-member_slug").count())
+  )
+    throw Error("agent_draft_or_target");
+  await editor.click();
+  const chunks = text.split(/(<@[UW][A-Z0-9]+>)/g);
+  for (const [index, chunk] of chunks.entries()) {
+    if (!chunk) continue;
+    if (!valid() || !(await editor.evaluate((el) => el.contains(document.activeElement))))
+      throw Error("agent_target_mismatch");
+    if (index % 2 === 0) await page.keyboard.insertText(chunk);
+    else {
+      const id = chunk.slice(2, -1);
+      if (!users[id]) throw Error("agent_unknown_mention");
+      await page.keyboard.type("@");
+      await page.keyboard.insertText(users[id]);
+      const option = page
+        .locator('[role="option"]:visible, [data-qa="autocomplete_item"]:visible')
+        .filter({ has: page.locator('[data-member-id="' + id + '"],[data-user-id="' + id + '"]') });
+      await option.click();
+      await editor
+        .locator('[data-member-id="' + id + '"],[data-user-id="' + id + '"],[data-id="' + id + '"]')
+        .first()
+        .waitFor({ state: "attached" });
+    }
+  }
+  const send = pane.locator('[data-qa="texty_send_button"]:visible');
+  await send.waitFor({ state: "visible" });
+  const normalize = (s) => s.replace(/\s+/g, " ").trim();
+  if (
+    !valid() ||
+    (await send.count()) !== 1 ||
+    (await pane
+      .locator('[data-qa="file_upload_preview"]:visible,.c-files_container__file:visible')
+      .count()) ||
+    (await pane.locator("input[type=checkbox][name*=broadcast]:checked").count()) ||
+    normalize(await editor.innerText()) !==
+      normalize(text.replace(/<@([UW][A-Z0-9]+)>/g, (_, id) => "@" + users[id]))
+  )
+    throw Error("agent_target_mismatch");
+  const before = await pane
+    .locator(timestampSelector)
+    .evaluateAll((nodes) => nodes.map((n) => n.pathname));
+  if (!valid()) throw Error("agent_target_mismatch");
+  await send.click({ timeout: 1500 });
+  const scope = await pane.elementHandle();
+  const sent = await page.waitForFunction(
+    ({ before, channel, viewer, selector, scope }) => {
+      const matches = Array.from(scope.querySelectorAll(selector)).filter(
+        (a) =>
+          a.pathname?.startsWith("/archives/" + channel + "/p") &&
+          !before.includes(a.pathname) &&
+          a
+            .closest('[data-qa="message_container"]')
+            ?.querySelector(
+              '[data-message-sender="' +
+                viewer +
+                '"], [data-qa="message_sender"][data-member-id="' +
+                viewer +
+                '"]',
+            ),
+      );
+      const digits = matches.length === 1 && matches[0].pathname.split("/p").at(-1);
+      return digits && /^\d{16}$/.test(digits)
+        ? digits.slice(0, 10) + "." + digits.slice(10)
+        : null;
+    },
+    { before, channel, viewer: cfg.viewer, selector: timestampSelector, scope },
+    { timeout: 5000 },
+  );
+  return sent.jsonValue();
 }

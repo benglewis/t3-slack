@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Avatar } from "./Avatar";
 import { Action, ProfileTrigger } from "./SlackNative";
 export type Profile = {
+  bot?: boolean;
   handle?: string;
   title?: string;
   zone?: string;

@@ -139,3 +139,9 @@ The composer gets the selected text and the original Slack permalink. Without a 
 Press **⌘F** on Mac or **Ctrl+F** on Linux, or click the magnifying glass in the header. The search covers loaded messages in the current channel or DM, including all its discussions, even when you start inside a reply thread. Search by message text, sender or filename. Press **Enter** for the next result, **Shift+Enter** for the previous one and **Escape** to close.
 
 The floating find bar highlights matching text as you type. To look beyond loaded history, use **Search Slack** in the conversation header. **Load more results** checks the next page. DM results are filtered to the current conversation after Slack returns each page, so a page can have no matching messages even when later pages do.
+
+### Linear and Claude in Slack
+
+Run `node service.mjs browser-login` and confirm your workspace and account before sending agent messages. Immediate text sends to Linear and Claude bot DMs, explicit mentions and follow-ups in threads with those bots use the dedicated Slack browser. A reply addressed to another person uses the API. Scheduled messages and uploads use the API. Browser sends enter plain text and resolve user mentions through Slack. Opening the destination can affect Slack read state.
+
+If a browser send is unconfirmed, check Slack for a sent message or a partial draft before retrying. T3 never resends automatically. Cancel on a supported agent message targets that specific Slack message. Progress appears when Slack includes task cards or plans in history. Slack-only transient activity may appear only in Slack.

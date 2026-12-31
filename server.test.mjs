@@ -1153,3 +1153,45 @@ test("focused refresh removes missing replies only in the fetched interval", () 
     "5",
   ]);
 });
+
+import { agentDestination } from "./browser-sync.mjs";
+test("agent delivery is limited to bot DMs, mentions and agent threads", () => {
+  const identity = {
+    users: { U1: "Linear", U2: "Claude", U3: "Claude" },
+    profiles: { U1: { bot: true }, U2: { bot: true }, U3: { bot: false } },
+  };
+  const row = { messages: [{ user: "U2", thread_ts: "1" }] };
+  assert.equal(agentDestination(identity, { ...row, user: "U1" }, "hello"), true);
+  assert.equal(agentDestination(identity, row, "<@U2> hello"), true);
+  assert.equal(agentDestination(identity, row, "follow up", "1"), true);
+  assert.equal(agentDestination(identity, row, "<@U3> hello", "1"), false);
+  assert.equal(agentDestination(identity, row, "hello", "2"), false);
+  assert.equal(agentDestination(identity, row, "Claude"), false);
+});
+
+test("browser agent refuses mismatched workspaces and existing drafts before clicking Send", async () => {
+  const cfg = { id: "x", team: "T1", viewer: "U1" };
+  let clicks = 0;
+  const locator = {
+    first: () => locator,
+    locator: () => locator,
+    waitFor: async () => {},
+    count: async () => 1,
+    innerText: async () => "saved draft",
+    click: async () => clicks++,
+  };
+  const page = {
+    goto: async () => {},
+    setDefaultTimeout: () => {},
+    url: () => "https://app.slack.com/client/T1/D1",
+    locator: () => locator,
+  };
+  const worker = browserWorker("", { read: () => cfg }, async () => ({
+    pages: () => [page],
+    close: async () => {},
+  }));
+  const item = { channel: "D1", text: "hello" };
+  await assert.rejects(worker.agent({ ...cfg, team: "T2" }, item), /browser_login_required/);
+  await assert.rejects(worker.agent(cfg, item), /agent_check_slack/);
+  assert.equal(clicks, 0);
+});

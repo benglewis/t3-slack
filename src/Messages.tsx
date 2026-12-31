@@ -279,6 +279,7 @@ export default function Messages(p: Props) {
     setPicker,
     setQuery,
     remember,
+    quickReactions,
     emoji,
     popup,
     composer,
@@ -350,6 +351,11 @@ export default function Messages(p: Props) {
   }
   function buttons(source: { blocks?: Part[]; actions?: unknown[] }, ts: string) {
     const items = messageButtons(source);
+    const author = items.length ? p.messages.find((m) => m.ts === ts)?.user : undefined;
+    const agent =
+      author &&
+      p.profiles?.[author]?.bot &&
+      /^(linear|claude)(?: ai| for slack)?$/i.test(p.users[author]);
     const tasks = agentTasks(source.blocks);
     if (!items.length && !tasks.length) return null;
     return (
@@ -370,6 +376,25 @@ export default function Messages(p: Props) {
               <a key={i} data-style={style} href={url} target="_blank" rel="noopener noreferrer">
                 {label}
               </a>
+            ) : agent && /^(cancel|stop generating|stop response|cancel task)$/i.test(label) ? (
+              <button
+                type="button"
+                key={i}
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    try {
+                      await call("cancelAgent", { channel, ts });
+                    } catch {
+                      throw Error(
+                        "Couldn’t confirm cancellation. Open the message in Slack to check.",
+                      );
+                    }
+                  })
+                }
+              >
+                {label}
+              </button>
             ) : (
               <button type="button" key={i} onClick={() => void openSlack(channel, ts)}>
                 {label} · Open in Slack
@@ -694,7 +719,7 @@ export default function Messages(p: Props) {
     setError("");
     try {
       await call(add ? "reactions.add" : "reactions.remove", { channel, timestamp: m.ts, name });
-      if (add) remember(name);
+      if (add) remember(name, true);
       setChanges((old) => old.map((c) => (c === change ? { ...c, confirmed: true } : c)));
     } catch (error) {
       setChanges((old) => (previous ? [...old.filter(other), previous] : old.filter(other)));
@@ -1186,6 +1211,27 @@ export default function Messages(p: Props) {
                   </div>
                 ) : (
                   <div className="sl-actions">
+                    {quickReactions.map((name) => {
+                      const pressed =
+                        m.reactions?.some((r) => r.name === name && r.users?.includes(p.viewer)) ??
+                        false;
+                      return (
+                        <button
+                          key={name}
+                          type="button"
+                          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md hover:bg-accent aria-pressed:bg-accent disabled:opacity-60"
+                          aria-label={"React with :" + name + ":"}
+                          title={(pressed ? "Remove " : "React with ") + ":" + name + ":"}
+                          aria-pressed={pressed}
+                          disabled={changes.some(
+                            (c) => !c.confirmed && c.ts === m.ts && c.name === name,
+                          )}
+                          onClick={() => void react(m, name)}
+                        >
+                          {emoji(name)}
+                        </button>
+                      );
+                    })}
                     {popup("React", m.ts, m)}
                     <Action
                       label="Reply in thread"
@@ -1426,12 +1472,30 @@ function useSlackComposer(
   );
   const [limit, setLimit] = useState(120);
   const recentRef = useRef(recent);
-  function remember(name: string) {
+  const reactionKey = recentKey + ":reactions";
+  const [shortcuts, setShortcuts] = useState<string[]>(
+    () => JSON.parse(localStorage.getItem(reactionKey) ?? "null") ?? recent,
+  );
+  const quickReactions = useMemo(
+    () =>
+      shortcuts.filter((name) => standard.has(name.split("::")[0]) || p.emoji[name]).slice(0, 3),
+    [shortcuts, p.emoji],
+  );
+  function remember(name: string, reaction = false) {
     const next = recentEmoji(recentRef.current, name);
     recentRef.current = next;
     setRecent(next);
     try {
       localStorage.setItem(recentKey, JSON.stringify(next));
+      if (reaction) {
+        const updated = recentEmoji(
+          JSON.parse(localStorage.getItem(reactionKey) ?? "null") ?? shortcuts,
+          name,
+        );
+        setShortcuts(updated);
+        localStorage.setItem(reactionKey, JSON.stringify(updated));
+      } else if (!localStorage.getItem(reactionKey))
+        localStorage.setItem(reactionKey, JSON.stringify(shortcuts));
     } catch {
       setError("Couldn’t save recent emoji on this device.");
     }
@@ -1795,6 +1859,7 @@ function useSlackComposer(
     setPicker,
     setQuery,
     remember,
+    quickReactions,
     emoji,
     popup,
     composer,

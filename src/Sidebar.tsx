@@ -260,9 +260,15 @@ function useOutbox(
       setItems((list) => list.map((entry) => (same(entry) ? { ...entry, confirmed } : entry)));
     } catch (error) {
       const failed =
-        item.uploads?.length && error instanceof Error && error.message === "missing_scope"
-          ? "Add files:write to Slack user scopes and reinstall the Slack app."
-          : "Delivery unconfirmed";
+        error instanceof Error && error.message === "agent_check_slack"
+          ? "Delivery unconfirmed. Check Slack and its draft before retrying."
+          : error instanceof Error && error.message === "browser_login_required"
+            ? "Sign in with node service.mjs browser-login to send agent messages."
+            : error instanceof Error && error.message === "browser_busy"
+              ? "Slack browser busy. Retry shortly."
+              : item.uploads?.length && error instanceof Error && error.message === "missing_scope"
+                ? "Add files:write to Slack user scopes and reinstall the Slack app."
+                : "Delivery unconfirmed";
       setItems((list) => list.map((entry) => (same(entry) ? { ...entry, failed } : entry)));
     }
     refresh();

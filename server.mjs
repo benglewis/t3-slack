@@ -1,4 +1,4 @@
-import { browserStore, browserWorker } from "./browser-sync.mjs";
+import { agentDestination, browserStore, browserWorker } from "./browser-sync.mjs";
 import { cacheWindow, vault, listen, pollDelay } from "./sync.mjs";
 import { sessions } from "./sessions.mjs";
 import { execFile } from "node:child_process";
@@ -291,6 +291,7 @@ function addMember(directory, u) {
   const avatar = profile.image_48 || profile.image_72 || profile.image_32 || profile.image_24;
   if (avatar) directory.avatars[u.id] = avatar;
   directory.profiles[u.id] = {
+    bot: !!u.is_bot,
     handle: u.name,
     title: profile.title,
     zone: u.tz,
@@ -707,7 +708,7 @@ export function companion(
     const saved = !identity ? cache?.read("directory") : undefined;
     if (
       saved?.identity?.profiles &&
-      saved.identity.hasHandles &&
+      saved.identity.hasBotFlags &&
       saved?.identity?.team === auth.team_id &&
       saved.identity.viewer === auth.user_id &&
       now() - saved.at < 3600000
@@ -730,7 +731,7 @@ export function companion(
         users: {},
         avatars: {},
         profiles: {},
-        hasHandles: true,
+        hasBotFlags: true,
         emoji: emoji.emoji,
       };
       for (const member of members) {
@@ -844,6 +845,43 @@ export function companion(
   const forwards = new Map();
   browser?.start(currentReply);
   return async (method, params = {}) => {
+    if (
+      method === "cancelAgent" ||
+      (method === "chat.postMessage" && params?.client_msg_id && typeof params.text === "string")
+    ) {
+      const row = channels.get(params.channel);
+      const cancel = method === "cancelAgent";
+      const source = cancel && row?.messages.find((m) => m.ts === params.ts);
+      const root = cancel
+        ? source?.thread_ts === source?.ts
+          ? undefined
+          : source?.thread_ts
+        : params.thread_ts;
+      if (
+        cancel &&
+        (!source ||
+          !identity?.profiles?.[source.user]?.bot ||
+          !/^(linear|claude)(?: ai| for slack)?$/i.test(identity.users[source.user]))
+      )
+        throw Error("invalid_agent");
+      if (cancel || (identity && row && agentDestination(identity, row, params.text, root))) {
+        if (!browser?.agent) throw Error("browser_login_required");
+        if (root && !row.messages.some((m) => m.ts === root)) throw Error("invalid_thread");
+        const result = await browser.agent(identity, {
+          channel: row.id,
+          root,
+          ...(cancel ? { ts: source.ts } : { text: params.text }),
+        });
+        if (root) {
+          if (!dirty.has(row.id)) dirty.set(row.id, new Set());
+          dirty.get(row.id).add(root);
+        }
+        updated = 0;
+        checked.delete(row.id);
+        void refresh(row.id, false, "recent");
+        return cancel ? { ok: true } : { ok: true, channel: row.id, ts: result };
+      }
+    }
     if (method === "showPreview") {
       const item = forwards.get(params.id);
       if (!item || item.expires <= now() || !identity || !browser) throw Error("forward_expired");
