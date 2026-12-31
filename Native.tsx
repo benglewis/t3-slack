@@ -476,3 +476,36 @@ export function useSlackFind(show) {
 export { ThreadFindBar } from "./chat/ThreadFindBar";
 export { useThreadFindHighlights } from "./chat/threadFindHighlights";
 export { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+
+import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
+import { readProjects } from "../state/entities";
+import { issueEnvironment } from "../state/issues";
+import { useEnvironmentQuery } from "../state/query";
+
+export function LinearPreview({ url, children }) {
+  const environmentId = usePrimaryEnvironmentId();
+  const trackers = useEnvironmentQuery(
+    environmentId ? issueTrackerEnvironment.connections({ environmentId, input: {} }) : null,
+  ).data;
+  const target =
+    trackers && environmentId
+      ? resolveIssueLinkTarget({
+          url,
+          trackers,
+          projects: readProjects().filter((project) => project.environmentId === environmentId),
+        })
+      : null;
+  const issue = useEnvironmentQuery(
+    target ? issueEnvironment.detail({ environmentId, input: target.ref }) : null,
+  ).data;
+  return children(
+    issue
+      ? {
+          heading: issue.displayKey + " · " + issue.title,
+          status: issue.state.name,
+          assignee:
+            issue.assignees.map((person) => person.name || person.login).join(", ") || "Unassigned",
+        }
+      : null,
+  );
+}

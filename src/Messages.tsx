@@ -17,6 +17,7 @@ import {
 } from "./mentions";
 import { useMemo, useEffect } from "react";
 import {
+  LinearPreview,
   Picker,
   Action,
   Editor,
@@ -382,7 +383,7 @@ export default function Messages(p: Props) {
   }
   function previews(m: SlackMessage) {
     const urls = new Set<string>(
-      m.text?.match(/https:\/\/[\w-]+\.slack\.com\/archives\/[^\s<>|]+/gi) ?? [],
+      m.text?.match(/https:\/\/(?:[\w-]+\.slack\.com\/archives|linear\.app)\/[^\s<>|]+/gi) ?? [],
     );
     function collect(b: Part) {
       if (b.url) urls.add(b.url);
@@ -390,7 +391,22 @@ export default function Messages(p: Props) {
     }
     m.blocks?.forEach(collect);
     const cards = new Map<string, ReactNode>();
+    const attached = new Set(m.attachments?.map((a) => ticketPreview(a)?.url));
     for (const url of urls) {
+      if (
+        url.startsWith("https://linear.app/") &&
+        !attached.has(url) &&
+        !m.blocks?.some((b) => b.type === "section" || b.type === "header")
+      ) {
+        const card = ticketPreview({ original_url: url });
+        if (card)
+          cards.set(
+            url,
+            <LinearPreview key={url} url={url}>
+              {(issue) => (issue ? <blockquote>{ticketBody(card, issue)}</blockquote> : null)}
+            </LinearPreview>,
+          );
+      }
       const ref = slackTarget(url);
       if (!ref) continue;
       const room = p.channels.find((c) => c.id === ref.channel);
@@ -493,16 +509,36 @@ export default function Messages(p: Props) {
     return <span key={key}>{value}</span>;
   }
 
-  function ticketCard(card: NonNullable<ReturnType<typeof ticketPreview>>) {
+  type Ticket = NonNullable<ReturnType<typeof ticketPreview>>;
+  function ticketCard(card: Ticket) {
+    return card.url.startsWith("https://linear.app/") ? (
+      <LinearPreview url={card.url}>{(issue) => ticketBody(card, issue)}</LinearPreview>
+    ) : (
+      ticketBody(card, null)
+    );
+  }
+  function ticketBody(
+    card: Ticket,
+    issue: { heading: string; status: string; assignee: string } | null,
+  ) {
+    const fields = issue
+      ? [
+          ["Status", issue.status],
+          ["Assignee", issue.assignee],
+          ...card.fields.filter(([label]) => !/^(state|status|assignees?)$/i.test(label)),
+        ]
+      : card.fields;
     return (
       <div className="sl-ticket">
-        <strong dir="auto">{messageLink(card.url, decodeSlackText(card.heading))}</strong>
+        <strong dir="auto">
+          {messageLink(card.url, issue?.heading ?? decodeSlackText(card.heading))}
+        </strong>
         {card.lines.map((line) => (
           <div key={line}>{fallback(line)}</div>
         ))}
-        {!!card.fields.length && (
+        {!!fields.length && (
           <dl>
-            {card.fields.map(([name, value]) => (
+            {fields.map(([name, value]) => (
               <div key={name}>
                 <dt>{decodeSlackText(name)}</dt>
                 <dd>{fallback(value)}</dd>

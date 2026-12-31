@@ -103,3 +103,7 @@ export function useThreadFindHighlights(input: {
   onActiveRange: (range: Range | null) => void;
 }): void;
 export function findThreadSearchOccurrences(text: string, query: string): number[];
+export const LinearPreview: ComponentType<{
+  url: string;
+  children: (issue: { heading: string; status: string; assignee: string } | null) => ReactNode;
+}>;
