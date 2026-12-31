@@ -244,6 +244,7 @@ export function SlackTimestamp({ createdAt }) {
 export function ConversationRow({
   name,
   preview,
+  content,
   direct,
   avatar,
   muted,
@@ -269,7 +270,7 @@ export function ConversationRow({
     ),
     title: (
       <span className="sl-title" dir="auto">
-        {preview}
+        {content ?? preview}
       </span>
     ),
     time: <span className="sl-time">{status ?? (time && <Time timestamp={time} />)}</span>,

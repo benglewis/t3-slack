@@ -193,3 +193,32 @@ export function pastedMentions(
   }
   return { text: output + result.slice(offset), bindings };
 }
+
+export function emojiAt(text: string, caret: number) {
+  const prefix = text.slice(0, caret);
+  const match = /(?:^|[\s([{“"'!,;]):([\w+-]+)$/.exec(prefix);
+  if (!match || (prefix.match(/`/g)?.length ?? 0) % 2) return null;
+  const suffix = /^[\w+-]*:?/.exec(text.slice(caret))![0];
+  return {
+    start: caret - match[1].length - 1,
+    end: caret + suffix.length,
+    term: match[1].toLowerCase(),
+  };
+}
+
+export function matchingEmoji(names: string[], term: string) {
+  const groups: string[][] = [[], [], [], []];
+  for (const id of names) {
+    const name = id.toLowerCase();
+    if (name === term) groups[0].push(id);
+    else if (name.startsWith(term)) groups[1].push(id);
+    else if (name.includes(term)) groups[2].push(id);
+    else if (term === "like" && name === "+1") groups[0].push(id);
+    else if (term.length >= 3) {
+      let i = 0;
+      for (const ch of name) if (ch === term[i] && ++i === term.length) break;
+      if (i === term.length) groups[3].push(id);
+    }
+  }
+  return groups.flat();
+}

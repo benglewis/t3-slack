@@ -715,3 +715,41 @@
   vertical-align: middle;
   user-select: none;
 }
+
+.sl-suggestions[data-emoji="true"] {
+  width: min(430px, calc(100% - 32px));
+  padding: 7px 0;
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+.sl-suggestions[data-emoji="true"] button {
+  justify-content: flex-start;
+  border-radius: 0;
+  padding: 6px 14px;
+  font-size: 16px;
+  line-height: 24px;
+}
+.sl-suggestions[data-emoji="true"] button[aria-selected="true"] {
+  background: #086e9b;
+  color: white;
+}
+.sl-suggestions[data-emoji="true"] button > span {
+  width: 26px;
+  font-size: 21px;
+  text-align: center;
+}
+.sl-preview-emoji {
+  display: inline-block;
+  width: 1.18em;
+  height: 1.18em;
+  vertical-align: -0.2em;
+  object-fit: contain;
+}
+.sl-suggestions[data-emoji="true"] button:not([aria-selected="true"]) mark {
+  background: color-mix(in srgb, #e4b325 24%, transparent);
+  color: inherit;
+}
+.sl-suggestions[data-emoji="true"] button[aria-selected="true"] mark {
+  background: transparent;
+  color: inherit;
+}

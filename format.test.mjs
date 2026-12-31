@@ -286,3 +286,23 @@ test("composer emoji ranges keep adjacent aliases and skin tones outside code an
   );
   for (const m of found) assert.equal(text.slice(m.start, m.start + m.label.length), m.label);
 });
+
+import { compactLinks } from "./src/format.ts";
+import { emojiAt, matchingEmoji } from "./src/mentions.ts";
+test("emoji completion matches aliases, custom names and excludes URLs, code and time", () => {
+  assert.deepEqual(emojiAt("Hi :ab", 6), { start: 3, end: 6, term: "ab" });
+  for (const text of ["12:30", "https://site/:ab", "hi :abc:", "`:abc"])
+    assert.equal(emojiAt(text, text.length), null);
+  assert.deepEqual(matchingEmoji(["abc", "custom_abc", "ab", "apple"], "ab"), [
+    "ab",
+    "abc",
+    "custom_abc",
+  ]);
+  assert.equal(matchingEmoji(["linked_paperclips", "+1"], "like")[0], "+1");
+});
+test("sidebar links retain labels and compact PR references beside emoji", () => {
+  assert.equal(
+    compactLinks("review :pray: <https://github.com/o/r/pull/42> <https://example.org|here>"),
+    "review :pray: o/r#42 here",
+  );
+});

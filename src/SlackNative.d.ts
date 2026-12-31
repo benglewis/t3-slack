@@ -50,6 +50,7 @@ export const Snooze: ComponentType<{ schedule: (until: number) => void; dismiss?
 export const ConversationRow: ComponentType<{
   name: string;
   preview: string;
+  content?: ReactNode;
   direct: boolean;
   avatar?: ReactNode;
   muted?: boolean;

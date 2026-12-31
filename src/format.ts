@@ -476,3 +476,22 @@ export function composerShortcodes(text: string) {
     m[1] ? [{ start: m.index, label: m[0], name: m[1] }] : [],
   );
 }
+
+export function compactLinks(text: string) {
+  return text.replace(
+    /<(https?:\/\/[^>|\s]+)(?:\|([^>]+))?>|https?:\/\/[^\s<>]+/gi,
+    (raw, url, label) => {
+      const href = url || raw;
+      if (label && label !== href) return label;
+      const pretty = linkLabel(href);
+      if (pretty !== href) return pretty;
+      const parsed = URL.parse(href);
+      if (!parsed) return href;
+      if (parsed.hostname.endsWith(".slack.com") && parsed.pathname.startsWith("/archives/"))
+        return "Slack message";
+      return (
+        parsed.hostname.replace(/^www\./, "") + (parsed.pathname === "/" ? "" : parsed.pathname)
+      );
+    },
+  );
+}

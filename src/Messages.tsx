@@ -13,6 +13,8 @@ import {
   isMembershipNotice,
   membershipText,
   mentionAt,
+  emojiAt,
+  matchingEmoji,
   pastedMentions,
 } from "./mentions";
 import { useMemo, useEffect } from "react";
@@ -117,6 +119,25 @@ interface Props {
   reminder: (message: SlackMessage) => ReactNode;
   mark: (ts: string, value: "seen" | "unread") => void;
 }
+export function emojiValue(workspace: Record<string, string>, name: string, tone?: number) {
+  const [base, modifier] = name.split("::skin-tone-");
+  if (modifier) tone = Number(modifier);
+  let key = base;
+  const seen = new Set<string>();
+  while (workspace[key]?.startsWith("alias:") && !seen.has(key)) {
+    seen.add(key);
+    key = workspace[key]!.slice(6);
+  }
+  const url = workspace[key];
+  if (url?.startsWith("https://")) return { url };
+  const glyph = standard.get(key);
+  if (glyph && tone && tone >= 2 && tone <= 6) {
+    const [first, ...tail] = [...glyph];
+    return first + String.fromCodePoint(0x1f3f9 + tone) + tail.join("");
+  }
+  return glyph;
+}
+
 const unicode = (hex: string) =>
   String.fromCodePoint(...hex.split("-").map((s) => parseInt(s, 16)));
 const standard = new Map<string, string>();
@@ -1502,26 +1523,8 @@ function useSlackComposer(
     }
   }
 
-  function emojiValue(name: string, tone?: number) {
-    const [base, modifier] = name.split("::skin-tone-");
-    if (modifier) tone = Number(modifier);
-    let key = base;
-    const seen = new Set<string>();
-    while (p.emoji[key]?.startsWith("alias:") && !seen.has(key)) {
-      seen.add(key);
-      key = p.emoji[key]!.slice(6);
-    }
-    const url = p.emoji[key];
-    if (url?.startsWith("https://")) return { url };
-    const glyph = standard.get(key);
-    if (glyph && tone && tone >= 2 && tone <= 6) {
-      const [first, ...tail] = [...glyph];
-      return first + String.fromCodePoint(0x1f3f9 + tone) + tail.join("");
-    }
-    return glyph;
-  }
   function emoji(name: string, tone?: number) {
-    const value = emojiValue(name, tone);
+    const value = emojiValue(p.emoji, name, tone);
     return typeof value === "object" ? (
       <img className="sl-emoji" src={value.url} loading="lazy" alt={":" + name + ":"} />
     ) : (
@@ -1531,7 +1534,7 @@ function useSlackComposer(
   const previews = useMemo(
     () =>
       composerShortcodes(draft).flatMap(({ name, start, label }) => {
-        const value = emojiValue(name);
+        const value = emojiValue(p.emoji, name);
         if (!value) return [];
         return [
           {
@@ -1574,17 +1577,51 @@ function useSlackComposer(
   const [completion, complete] = useState<ReturnType<typeof mentionAt>>(null);
   const [active, highlight] = useState(0);
   const [shown, show] = useState(40);
+  const isEmoji = !!completion && draft[completion.start] === ":";
+  const emojiNames = useMemo(
+    () => [...new Set([...Object.keys(p.emoji), ...standard.keys()])],
+    [p.emoji],
+  );
   const options = useMemo(
-    () => (completion ? matchingUsers(p.users, completion.term) : []),
-    [p.users, completion],
+    () =>
+      !completion
+        ? []
+        : isEmoji
+          ? matchingEmoji(emojiNames, completion.term)
+          : matchingUsers(p.users, completion.term),
+    [p.users, completion, isEmoji, emojiNames],
   );
   const chosen = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     chosen.current?.scrollIntoView({ block: "nearest" });
   }, [active, completion]);
+  function emojiLabel(id: string) {
+    const term = completion?.term ?? "";
+    const index = id.toLowerCase().indexOf(term);
+    if (index < 0) return id;
+    return (
+      <>
+        {id.slice(0, index)}
+        <mark>{id.slice(index, index + term.length)}</mark>
+        {id.slice(index + term.length)}
+      </>
+    );
+  }
   function choose(id: string) {
     if (!completion || !input.current) return;
-    addMention(id, completion.start, completion.end);
+    if (!isEmoji) return addMention(id, completion.start, completion.end);
+    const { start, end } = completion;
+    const range = input.current.readSelectionRange();
+    if (range.start !== range.end || range.start < start || range.start > end)
+      return complete(null);
+    const tail = draft.slice(end);
+    const before = draft.slice(0, start) + ":" + id + ":" + (/^[\s.,!?;:)]/.test(tail) ? "" : " ");
+    const next = before + tail;
+    input.current.requestSelectionRange(next, { start: before.length, end: before.length });
+    setDraft(next, start);
+    remember(id);
+    complete(null);
+    requestAnimationFrame(() => input.current?.focus());
   }
   function formatLines(style: keyof typeof paragraphStyles) {
     const editor = input.current;
@@ -1628,11 +1665,7 @@ function useSlackComposer(
   function menu(m?: SlackMessage) {
     const people = picker === "mention";
     const term = query.trim().toLowerCase().replace(/^:|:$/g, "");
-    const names = people
-      ? []
-      : [...new Set([...Object.keys(p.emoji), ...standard.keys()])].filter((id) =>
-          id.toLowerCase().includes(term),
-        );
+    const names = people ? [] : emojiNames.filter((id) => id.toLowerCase().includes(term));
     const favorites = recent.filter((id) => names.includes(id));
     const groups = people
       ? [{ title: "People", ids: matchingUsers(p.users, term).slice(0, limit) }]
@@ -1747,6 +1780,7 @@ function useSlackComposer(
             e.shiftKey
           )
             return;
+          if (isEmoji && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) complete(null);
           if (!options.length) {
             if (e.key !== "Escape" || picker || busy) return;
             const target = e.target as HTMLElement;
@@ -1785,7 +1819,8 @@ function useSlackComposer(
           <div
             className="sl-suggestions"
             role="listbox"
-            aria-label="Slack users"
+            data-emoji={isEmoji}
+            aria-label={isEmoji ? "Slack emoji" : "Slack users"}
             onScroll={(e) => {
               const el = e.currentTarget;
               if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) show((n) => n + 40);
@@ -1802,8 +1837,17 @@ function useSlackComposer(
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(id)}
               >
-                <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
-                {p.users[id]} <span>{id}</span>
+                {isEmoji ? (
+                  <>
+                    <span aria-hidden="true">{emoji(id)}</span>
+                    <bdi>:{emojiLabel(id)}:</bdi>
+                  </>
+                ) : (
+                  <>
+                    <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
+                    {p.users[id]} <span>{id}</span>
+                  </>
+                )}
               </button>
             ))}
           </div>
@@ -1851,7 +1895,7 @@ function useSlackComposer(
                 (b) => caret > b.start && caret <= b.start + b.label.length,
               )
                 ? null
-                : mentionAt(text, caret);
+                : (mentionAt(text, caret) ?? emojiAt(text, caret));
               const range = candidate && input.current?.readSelectionRange();
               complete(range && range.start !== range.end ? null : candidate);
               highlight(0);

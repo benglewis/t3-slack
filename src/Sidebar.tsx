@@ -27,7 +27,7 @@ import {
 import {
   Snooze,
   Picker,
-  ConversationRow,
+  ConversationRow as NativeRow,
   activityTime,
   Action,
   SidebarInset,
@@ -38,9 +38,9 @@ import {
   useThreadFindHighlights,
   findThreadSearchOccurrences,
 } from "./SlackNative";
-import Messages, { type SlackMessage } from "./Messages";
+import Messages, { emojiValue, type SlackMessage } from "./Messages";
 import { Forward } from "./Forward";
-import { quoteMessage, slackTarget } from "./format";
+import { compactLinks, quoteMessage, slackTarget } from "./format";
 import { useStored } from "./stored";
 import { useReads } from "./reads";
 import {
@@ -625,6 +625,31 @@ function useInbox(pickSession: PickSession) {
   };
 }
 const Context = createContext<ReturnType<typeof useInbox> | null>(null);
+function previewParts(text: string, workspace: Record<string, string>, images: boolean) {
+  return compactLinks(text)
+    .split(/(:[\w+-]+:(?::skin-tone-[2-6]:)?)/g)
+    .map((piece, i) => {
+      if (i % 2 === 0) return piece;
+      const value = emojiValue(workspace, piece.slice(1, -1));
+      if (typeof value === "string") return value;
+      return value && images ? (
+        <img key={i} className="sl-preview-emoji" loading="lazy" src={value.url} alt={piece} />
+      ) : (
+        piece
+      );
+    });
+}
+function ConversationRow(props: React.ComponentProps<typeof NativeRow>) {
+  const workspace = useContext(Context)?.snapshot?.emoji ?? {};
+  const parts = previewParts(props.preview, workspace, true);
+  return (
+    <NativeRow
+      {...props}
+      preview={parts.map((part) => (typeof part === "string" ? part : part.props.alt)).join("")}
+      content={parts}
+    />
+  );
+}
 function useLinearLinks() {
   return useStored("t3.linear.openInIssues", () => true);
 }
@@ -874,7 +899,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
                     )}
                     <span aria-hidden="true">›</span>
                     <span className="sl-header-title">
-                      Thread · <bdi>{row.preview}</bdi>
+                      Thread · <bdi>{previewParts(row.preview, snapshot.emoji, true)}</bdi>
                     </span>
                   </>
                 ) : row.channel.user ? (
@@ -1510,7 +1535,11 @@ export function useSlackPalette(query: string): PaletteResult[] {
           id !== roomId(room.id) &&
             (hit.root !== hit.ts || inbox.all.some((r) => r.id === id && r.threadRoot)),
         ),
-        description: previewText(hit.text, snapshot.users),
+        description: previewParts(
+          previewText(hit.text, snapshot.users),
+          snapshot.emoji,
+          false,
+        ).join(""),
         run: () => openHit(room, id, hit, api, refresh, select),
       };
     });
