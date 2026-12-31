@@ -65,3 +65,43 @@ export function decodeSlackText(s: string) {
 export function previewText(text: string, users: Record<string, string>) {
   return decodeSlackText(displayNames(text, users));
 }
+
+export type ConversationHit = { channel: string; ts: string; root: string; text: string };
+export function conversationHits(
+  room: {
+    id: string;
+    messages: readonly {
+      ts: string;
+      thread_ts?: string;
+      text?: string;
+      user?: string;
+      files?: { name?: string }[];
+    }[];
+  },
+  users: Record<string, string>,
+  query: string,
+  remote: readonly ConversationHit[],
+) {
+  const term = query.trim().toLowerCase();
+  if (!term) return [];
+  const found = new Map<string, ConversationHit>();
+  for (const hit of remote)
+    if (hit.channel === room.id) found.set(hit.ts, { ...hit, text: previewText(hit.text, users) });
+  for (const m of room.messages) {
+    const text = previewText(m.text ?? "", users);
+    const files = m.files
+      ?.map((f) => f.name)
+      .filter(Boolean)
+      .join(" ");
+    const content = [text, files].filter(Boolean).join(" ");
+    if (content.toLowerCase().includes(term) || users[m.user ?? ""]?.toLowerCase().includes(term)) {
+      found.set(m.ts, {
+        channel: room.id,
+        root: m.thread_ts || m.ts,
+        ts: m.ts,
+        text: content || "Attachment",
+      });
+    }
+  }
+  return [...found.values()].sort((a, b) => Number(b.ts) - Number(a.ts));
+}

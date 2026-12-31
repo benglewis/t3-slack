@@ -177,3 +177,35 @@ test("Slack session drafts contain only the selection and exact permalink, prese
   assert.equal(appendSlackPrompt("", url), url);
   assert.throws(() => sessionPrompt(text, undefined), /Missing/);
 });
+
+import { conversationHits } from "./src/mentions.ts";
+test("conversation find keeps every matching post and nested reply within the selected room", () => {
+  const room = {
+    id: "D1",
+    messages: [
+      { ts: "1", text: "Project Alpha" },
+      { ts: "2", text: "other" },
+      { ts: "3", thread_ts: "1", text: "ALPHA &amp; <@U2>" },
+      { ts: "4", thread_ts: "2", files: [{ name: "alpha.png" }] },
+    ],
+  };
+  const people = { U2: "Pat" };
+  const remote = [
+    { channel: "D2", root: "5", ts: "5", text: "Alpha elsewhere" },
+    { channel: "D1", root: "1", ts: "3", text: "duplicate" },
+    { channel: "D1", root: "0", ts: "0.1", text: "older alpha" },
+  ];
+  const results = conversationHits(room, people, " ALPHA ", remote);
+  assert.deepEqual(
+    results.map((hit) => [hit.root, hit.ts]),
+    [
+      ["2", "4"],
+      ["1", "3"],
+      ["1", "1"],
+      ["0", "0.1"],
+    ],
+  );
+  assert.equal(results[1].text, "ALPHA & @Pat");
+  assert.equal(conversationHits(room, people, "@pat", [])[0].ts, "3");
+  assert.deepEqual(conversationHits(room, people, " ", remote), []);
+});

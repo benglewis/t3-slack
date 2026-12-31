@@ -911,6 +911,7 @@ export default function Messages(p: Props) {
           </div>
         </dialog>
         <History
+          key={p.match ?? ""}
           listRef={list}
           match={p.match}
           messages={

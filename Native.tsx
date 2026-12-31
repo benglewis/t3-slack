@@ -32,6 +32,9 @@ import {
   Strikethrough,
   X,
   ChevronsDown,
+  Search,
+  ChevronUp,
+  ChevronDown,
   History as HistoryIcon,
 } from "lucide-react";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
@@ -43,6 +46,10 @@ export { SidebarInset } from "./ui/sidebar";
 export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowParts";
 
 const icons = {
+  "Find in conversation": Search,
+  "Previous match": ChevronUp,
+  "Next match": ChevronDown,
+  "Close search": X,
   "Forward to Slack": Forward,
   "Mute in T3": Bell,
   "Unmute in T3": BellOff,
@@ -445,4 +452,24 @@ export function MessageLinkRouter({ linear, classify }) {
     };
   }, []);
   return null;
+}
+
+export function useSlackFind(show) {
+  const run = useEffectEvent(show);
+  useEffect(
+    () =>
+      registerCommands(
+        {
+          "chat.find": (event) => {
+            if (event.isComposing || document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR))
+              return false;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) run();
+          },
+        },
+        { capture: true },
+      ),
+    [],
+  );
 }

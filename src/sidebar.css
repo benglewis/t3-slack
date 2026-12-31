@@ -190,3 +190,49 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.sl-find {
+  flex: none;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  font-size: 15px;
+  -webkit-app-region: no-drag;
+}
+.sl-find-controls,
+.sl-find-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sl-find-controls input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.sl-find-controls span,
+.sl-find-summary {
+  color: var(--muted-foreground);
+}
+.sl-find-summary {
+  margin-top: 6px;
+}
+.sl-find-summary button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sl-find-summary button:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+.sl-find-summary button:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+.sl-find-summary button:last-child {
+  margin-left: auto;
+}

@@ -1,6 +1,6 @@
 import type { Profile } from "./Author";
 import { Avatar } from "./Avatar";
-import { previewText, matchingUsers } from "./mentions";
+import { previewText, matchingUsers, conversationHits, type ConversationHit } from "./mentions";
 import { messageLinkKind } from "./inbox";
 import { MessageLinkRouter, RateNotice } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
@@ -11,6 +11,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useRef,
   useMemo,
   useState,
@@ -25,6 +26,7 @@ import {
   SidebarInset,
   useNavigation,
   useSlackSettle,
+  useSlackFind,
 } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
 import { Forward } from "./Forward";
@@ -791,12 +793,20 @@ export function SlackContent({ children }: { children: ReactNode }) {
       id,
     );
   }, [all, row?.channel.id, row?.threadRoot]);
+  const find = useRef<{ show: () => void }>(null);
   useSlackSettle(!!loaded, () => {
     if (row) state.settle(row);
   });
   if (!row || !snapshot) return children;
   return (
     <SidebarInset>
+      <ConversationFind
+        key={row.channel.id}
+        ref={find}
+        room={row.channel}
+        state={state}
+        users={snapshot.users}
+      />
       <Messages
         header={(author) => (
           <header data-chat-header className="sl-topbar">
@@ -825,6 +835,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
             ) : (
               <span className="sl-header-title">{row.title}</span>
             )}
+            <Action label="Find in conversation" onClick={() => find.current?.show()} />
             <AddPeople
               key={row.channel.id}
               room={row.channel}
@@ -857,12 +868,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
             {state.historyError && <span role="alert">{state.historyError}</span>}
           </header>
         )}
-        key={
-          row.id +
-          (state.match?.ts && row.messages.some((m) => m.ts === state.match?.ts)
-            ? state.match.ts
-            : "")
-        }
+        key={row.id}
         match={state.match?.ts}
         channel={row.channel}
         messages={timeline?.messages ?? row.messages}
@@ -1338,7 +1344,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
   );
 }
 
-type Hit = { channel: string; ts: string; root: string; text: string };
+type Hit = ConversationHit;
 function searchRows(
   snapshot: Snapshot,
   all: ReturnType<typeof rows>,
@@ -1608,5 +1614,186 @@ function QuotePicker({ quote, close }: { quote: string; close: () => void }) {
       {error && <p role="alert">{error}</p>}
       <Forward directory={snapshot} rooms={snapshot.channels} busy={busy} send={send} />
     </>
+  );
+}
+
+function ConversationFind({
+  room,
+  state,
+  users,
+  ref,
+}: {
+  room: Channel;
+  state: Inbox;
+  users: Snapshot["users"];
+  ref: React.Ref<{ show: () => void }>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [current, setCurrent] = useState("");
+  const [remote, setRemote] = useState<Hit[]>([]);
+  const [page, setPage] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const request = useRef(0);
+  useEffect(
+    () => () => {
+      request.current++;
+    },
+    [],
+  );
+  function show() {
+    setOpen(true);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.select();
+    });
+  }
+  useSlackFind(show);
+  useImperativeHandle(ref, () => ({ show }));
+  const hits = useMemo(
+    () => (open ? conversationHits(room, users, query, remote) : []),
+    [open, room, users, query, remote],
+  );
+  const index = hits.findIndex((hit) => hit.ts === current);
+  const hit = hits[index < 0 ? 0 : index];
+  function change(value: string) {
+    request.current++;
+    setQuery(value);
+    setCurrent("");
+    setRemote([]);
+    setPage(1);
+    setBusy(false);
+    setError("");
+  }
+  function close() {
+    change("");
+    setOpen(false);
+  }
+  async function step(direction: number) {
+    if (busy || !hits.length) return;
+    const target =
+      hits[
+        index < 0
+          ? direction > 0
+            ? 0
+            : hits.length - 1
+          : (index + direction + hits.length) % hits.length
+      ];
+    const owner = findMessageRow(state.all, room.id, target.ts);
+    const serial = ++request.current;
+    setBusy(true);
+    setError("");
+    try {
+      await openHit(
+        room,
+        owner?.id ?? roomId(room.id),
+        target,
+        state.api,
+        state.refresh,
+        (id, ts) => {
+          if (serial !== request.current) return;
+          setCurrent(target.ts);
+          state.select(id, ts);
+          requestAnimationFrame(() => input.current?.focus());
+        },
+      );
+    } catch {
+      if (serial === request.current) setError("Couldn’t open this result.");
+    } finally {
+      if (serial === request.current) setBusy(false);
+    }
+  }
+  async function older() {
+    const serial = ++request.current;
+    setBusy(true);
+    setError("");
+    try {
+      const scope = !room.direct && /^[\w-]+$/.test(room.name) ? " in:" + room.name : "";
+      const result = await state.api("search", { query: query.trim() + scope, page });
+      if (serial !== request.current) return;
+      setRemote((previous) =>
+        previous.concat(result.matches.filter((hit: Hit) => hit.channel === room.id)),
+      );
+      setPage(result.more ? page + 1 : 0);
+    } catch {
+      if (serial === request.current)
+        setError("Slack search unavailable. Showing loaded messages.");
+    } finally {
+      if (serial === request.current) setBusy(false);
+    }
+  }
+  if (!open) return null;
+  const label = (room.direct ? "" : "#") + room.name;
+  const offset = Math.max(
+    0,
+    (hit?.text.toLowerCase().indexOf(query.trim().toLowerCase()) ?? 0) - 35,
+  );
+  return (
+    <div
+      className="sl-find"
+      role="search"
+      aria-label={"Find in " + label}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <div className="sl-find-controls">
+        <input
+          autoFocus
+          ref={input}
+          type="text"
+          dir="auto"
+          aria-label="Find in conversation and threads"
+          placeholder={"Find in " + label + " and threads"}
+          value={query}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              e.stopPropagation();
+              void step(e.shiftKey ? -1 : 1);
+            }
+          }}
+        />
+        <span role="status">
+          {busy
+            ? "Searching…"
+            : query.trim()
+              ? index >= 0
+                ? index + 1 + " / " + hits.length
+                : hits.length + " matches"
+              : ""}
+        </span>
+        <Action label="Previous match" disabled={!hit || busy} onClick={() => void step(-1)} />
+        <Action label="Next match" disabled={!hit || busy} onClick={() => void step(1)} />
+        <Action label="Close search" onClick={close} />
+      </div>
+      {!!query.trim() && (
+        <div className="sl-find-summary">
+          {hit && (
+            <button type="button" disabled={busy} onClick={() => void step(index < 0 ? 1 : 0)}>
+              <strong>{hit.root !== hit.ts ? "Reply" : "Message"}</strong> ·{" "}
+              <bdi>
+                {offset ? "…" : ""}
+                {hit.text.slice(offset, offset + 160)}
+              </bdi>
+            </button>
+          )}
+          {page > 0 && (
+            <button type="button" disabled={busy} onClick={() => void older()}>
+              {page === 1 ? "Search Slack" : "Load more"}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }

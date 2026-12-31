@@ -133,3 +133,9 @@ In a channel or group DM, click another person’s name, avatar or @mention, the
 Select any text you want to include in the Slack message, then choose **Forward → T3 Code session**. Search the ⌘K picker for an existing thread or choose **New thread in…** and a project. **No project** opens a scratch thread where available.
 
 The composer gets the selected text and the original Slack permalink. Without a selection, it gets just the link. Existing draft text stays above the forwarded content. Review the draft and send it when ready. Press Escape in the picker to cancel.
+
+### Find messages in a Slack conversation
+
+Press **⌘F** on Mac or **Ctrl+F** on Linux, or click the magnifying glass in the header. The search covers loaded messages in the current channel or DM, including all its discussions, even when you start inside a reply thread. Search by message text, sender or filename. Press **Enter** for the next result, **Shift+Enter** for the previous one and **Escape** to close.
+
+Choose **Search Slack** to look beyond loaded history. **Load more** checks the next page. DM results are filtered to the current conversation after Slack returns each page, so a page can have no matching messages even when later pages do.
