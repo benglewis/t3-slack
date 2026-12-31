@@ -40,6 +40,60 @@ export function activityURL(team) {
   if (!/^T[A-Z0-9]+$/.test(team)) throw Error("Invalid workspace");
   return "https://app.slack.com/client/" + team + "/activity";
 }
+export function workspaceRoute(href, team) {
+  let url;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  const base = new URL(activityURL(team));
+  const prefix = "/client/" + team;
+  if (
+    url.origin !== base.origin ||
+    (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/"))
+  )
+    return null;
+  return url.pathname.slice(prefix.length);
+}
+const selectedActivity =
+  '[aria-selected="true"],[aria-current="page"],[aria-current="true"],[aria-pressed="true"]';
+const activityName = /^Activity(?:$|[ ,(:])/i;
+function activityControl(page) {
+  const nav = page.locator(
+    'nav,[role="navigation"],[role="tablist"],[data-qa="tab_rail"],[data-qa="workspace_switcher"],[data-qa="app_navigation"]',
+  );
+  return page
+    .getByRole("tab", { name: activityName })
+    .or(nav.getByRole("button", { name: activityName }))
+    .or(nav.getByRole("link", { name: activityName }))
+    .filter({ visible: true });
+}
+export async function isActivity(page, team) {
+  const route = workspaceRoute(page.url(), team);
+  if (route === null) return false;
+  if (/^\/activity(?:\/|$)/.test(route)) return true;
+  return (
+    (await activityControl(page).and(page.locator(selectedActivity)).count()) === 1 ||
+    (await page
+      .locator('main,header,[role="main"],[data-qa="activity_view"]')
+      .getByRole("heading", { name: "Activity", exact: true })
+      .filter({ visible: true })
+      .count()) === 1
+  );
+}
+async function openActivity(page, team) {
+  if (await isActivity(page, team)) return true;
+  if (workspaceRoute(page.url(), team) === null) return false;
+  const control = activityControl(page);
+  if ((await control.count()) !== 1) return false;
+  await control.click({ timeout: 2500 });
+  for (let i = 0; i < 12; i++) {
+    if (await isActivity(page, team)) return true;
+    await page.waitForTimeout(250);
+  }
+  return false;
+}
 export function permalink(href, host) {
   let url;
   try {
@@ -82,8 +136,8 @@ export async function markNotification(page, config, item, enabled) {
         .slice(0, 201)
         .map((node) => Array.from(node.querySelectorAll('a[href*="/archives/"]'), (a) => a.href)),
     );
-  const safe = () => enabled() && page.url().split(/[?#]/)[0] === activityURL(config.team);
-  if (!safe()) return false;
+  const safe = async () => enabled() && (await isActivity(page, config.team));
+  if (!(await safe())) return false;
   const snapshot = await links();
   if (snapshot.length > 200) return false;
   const idx = exactMatch(snapshot, config, item);
@@ -92,15 +146,16 @@ export async function markNotification(page, config, item, enabled) {
   await row.hover({ timeout: 1500 });
   const button = row.getByRole("button", { name: /^mark as read(?:\s*\(R\))?$/i });
   if ((await button.count()) !== 1 || !(await button.isVisible())) return false;
+  const activity = page.url();
   const handle = await button.elementHandle({ timeout: 1000 });
-  if (exactMatch(await links(), config, item) !== idx || !safe()) return false;
+  if (exactMatch(await links(), config, item) !== idx || !(await safe())) return false;
   const href = snapshot[idx].find((h) => permalink(h, config.host)?.ts === item.ts);
   const clicked = await handle.evaluate(
     (el, { href, rowSelector, timestampSelector, activity }) => {
       const row = el.closest(rowSelector);
       const links = row?.querySelectorAll('a[href*="/archives/"]');
       if (
-        location.origin + location.pathname !== activity ||
+        location.href !== activity ||
         !el.isConnected ||
         el.disabled ||
         !/^mark as read(?:\s*\(R\))?$/i.test(
@@ -115,7 +170,7 @@ export async function markNotification(page, config, item, enabled) {
       el.click();
       return true;
     },
-    { href, rowSelector, timestampSelector, activity: activityURL(config.team) },
+    { href, rowSelector, timestampSelector, activity },
   );
   if (clicked) await button.waitFor({ state: "hidden", timeout: 2500 }).catch(() => {});
   return clicked;
@@ -151,8 +206,8 @@ export function browserWorker(dir, store, launch = launchProfile, now = Date.now
         .waitFor({ timeout: 12000 })
         .catch(() => {});
       if (
-        page.url().split(/[?#]/)[0] !== activityURL(cfg.team) ||
-        (await page.locator('input[type="email"]').first().isVisible())
+        (await page.locator('input[type="email"]').first().isVisible()) ||
+        !(await openActivity(page, cfg.team))
       ) {
         status.paused = true;
         return;

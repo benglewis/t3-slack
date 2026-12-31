@@ -6,7 +6,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as os from "node:os";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { browserStore, launchProfile, activityURL } from "./browser-sync.mjs";
+import {
+  browserStore,
+  launchProfile,
+  activityURL,
+  isActivity,
+  workspaceRoute,
+} from "./browser-sync.mjs";
 import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { start, slackClient } from "./server.mjs";
@@ -230,16 +236,30 @@ async function main(action) {
         await page.goto(url, { waitUntil: "domcontentloaded" });
         const rl = createInterface({ input: process.stdin, output: process.stdout });
         try {
-          const answer = await rl.question(
-            "Sign in as " +
-              auth.user +
-              " at " +
-              host +
-              ", select Activity in that workspace, then type enable to start periodic sync: ",
-          );
-          if (answer.trim() !== "enable") break;
-          if (!context.pages().some((p) => p.url().split(/[?#]/)[0] === url))
-            throw Error("Could not verify the workspace Activity page. Sync remains off.");
+          while (true) {
+            const answer = await rl.question(
+              "Sign in as " +
+                auth.user +
+                " at " +
+                host +
+                ", select Activity in that workspace, then type enable to start periodic sync: ",
+            );
+            if (answer.trim() !== "enable") return;
+            const pages = context
+              .pages()
+              .filter((p) => workspaceRoute(p.url(), auth.team_id) !== null);
+            if (
+              (
+                await Promise.all(pages.map((p) => isActivity(p, auth.team_id).catch(() => false)))
+              ).some(Boolean)
+            )
+              break;
+            console.error(
+              pages.length
+                ? "Workspace verified. Click Activity in Slack’s left sidebar, wait until it loads and retry."
+                : "No matching workspace in this Chrome window. Open the requested workspace in the browser and retry.",
+            );
+          }
         } finally {
           rl.close();
         }

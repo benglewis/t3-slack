@@ -39,7 +39,9 @@ for (const platform of ["linux", "darwin"]) {
 test("pair waits for a missing or stale socket and stops retrying after ten seconds", async () => {
   const errors = ["ENOENT", "ECONNREFUSED"];
   let elapsed = 0;
-  const pause = async (ms) => { elapsed += ms; };
+  const pause = async (ms) => {
+    elapsed += ms;
+  };
   const connect = async () => {
     if (errors.length) throw Object.assign(new Error(), { code: errors.shift() });
     return "connected";
@@ -53,4 +55,18 @@ test("pair waits for a missing or stale socket and stops retrying after ten seco
   errors.push("EACCES");
   await assert.rejects(waitForPairing("test", connect, pause), /service.mjs status/);
   assert.equal(elapsed, 10000);
+});
+
+import { workspaceRoute, isActivity } from "./browser-sync.mjs";
+test("Activity accepts nested routes only within the paired Slack workspace", async () => {
+  const url = "https://app.slack.com/client/T1";
+  for (const path of ["/activity", "/activity/", "/activity/all?filter=unread#item"])
+    assert.equal(await isActivity({ url: () => url + path }, "T1"), true);
+  for (const other of [
+    "https://app.slack.com.example.org/client/T1/activity",
+    url + "2/activity",
+    url + "/../T2/activity",
+    "about:blank",
+  ])
+    assert.equal(workspaceRoute(other, "T1"), null);
 });
