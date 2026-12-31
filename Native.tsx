@@ -33,8 +33,7 @@ import {
   X,
   ChevronsDown,
   Search,
-  ChevronUp,
-  ChevronDown,
+  SearchCheck,
   History as HistoryIcon,
 } from "lucide-react";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
@@ -47,9 +46,8 @@ export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowPa
 
 const icons = {
   "Find in conversation": Search,
-  "Previous match": ChevronUp,
-  "Next match": ChevronDown,
-  "Close search": X,
+  "Search Slack": SearchCheck,
+  "Load more results": SearchCheck,
   "Forward to Slack": Forward,
   "Mute in T3": Bell,
   "Unmute in T3": BellOff,
@@ -473,3 +471,7 @@ export function useSlackFind(show) {
     [],
   );
 }
+
+export { ThreadFindBar } from "./chat/ThreadFindBar";
+export { useThreadFindHighlights } from "./chat/threadFindHighlights";
+export { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";

@@ -718,6 +718,23 @@ export default function Messages(p: Props) {
   const list = useRef<{
     scrollToIndex(options: { index: number; animated: boolean; viewPosition: number }): void;
   } | null>(null);
+  const lastJump = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!p.match) {
+      lastJump.current = undefined;
+      return;
+    }
+    if (lastJump.current === p.match) return;
+    const index = p.messages.findIndex((m) => m.ts === p.match);
+    if (index < 0) return;
+    lastJump.current = p.match;
+    const frame = requestAnimationFrame(() =>
+      list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 }),
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [p.match, p.messages]);
   const mouseMoved = useRef(true);
   const pendingFocus = useRef("");
   const [confirmation, confirmDelete] = useState<{ message: SlackMessage; keyboard: boolean }>();
@@ -911,7 +928,6 @@ export default function Messages(p: Props) {
           </div>
         </dialog>
         <History
-          key={p.match ?? ""}
           listRef={list}
           match={p.match}
           messages={
@@ -937,6 +953,7 @@ export default function Messages(p: Props) {
                   mouseMoved.current = true;
                 }}
                 tabIndex={-1}
+                data-timeline-row-id={local ? undefined : m.ts}
                 data-ts={local ? undefined : m.ts}
                 onPointerDownCapture={(event) => {
                   if ((event.target as Element).closest('button[aria-label="Forward"]'))
@@ -972,7 +989,7 @@ export default function Messages(p: Props) {
                   {!local && timestamp(channel, m.ts)}
                   {!local && p.unread(m.ts) && <span className="sl-unread">Unread</span>}
                 </header>
-                <div className="sl-body">
+                <div className="sl-body" data-thread-find-text="">
                   {rich?.length ? rich.map(part) : fallback(m.text ?? "")}
                 </div>
                 {buttons(m, m.ts)}

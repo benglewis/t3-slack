@@ -179,7 +179,7 @@
   background: color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
-.sl-messages article[data-match="true"] {
+.sl-find-host:not([data-thread-find-highlights]) .sl-messages article[data-match="true"] {
   background: var(--accent);
 }
 .sl-compose-wrap {

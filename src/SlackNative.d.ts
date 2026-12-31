@@ -78,3 +78,28 @@ export const MessageLinkRouter: ComponentType<{
   classify: (href: string) => "linear" | "github" | undefined;
 }>;
 export function useSlackFind(show: () => void): void;
+
+export const ThreadFindBar: ComponentType<{
+  open: boolean;
+  query: string;
+  matchCount: number;
+  status: "loading" | "error" | null;
+  onRetry: () => void;
+  activeIndex: number;
+  navigationId: number;
+  settled: boolean;
+  focusRequestId: number;
+  onQueryChange: (value: string) => void;
+  stepRef: RefObject<((delta: 1 | -1) => void) | null>;
+  onStep: (delta: 1 | -1) => void;
+  onClose: () => void;
+}>;
+export function useThreadFindHighlights(input: {
+  container: HTMLElement | null;
+  query: string;
+  activeRowId: string | null;
+  activeOccurrence: number;
+  navigationId: number;
+  onActiveRange: (range: Range | null) => void;
+}): void;
+export function findThreadSearchOccurrences(text: string, query: string): number[];

@@ -11,7 +11,6 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useImperativeHandle,
   useRef,
   useMemo,
   useState,
@@ -27,6 +26,9 @@ import {
   useNavigation,
   useSlackSettle,
   useSlackFind,
+  ThreadFindBar,
+  useThreadFindHighlights,
+  findThreadSearchOccurrences,
 } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
 import { Forward } from "./Forward";
@@ -793,7 +795,7 @@ export function SlackContent({ children }: { children: ReactNode }) {
       id,
     );
   }, [all, row?.channel.id, row?.threadRoot]);
-  const find = useRef<{ show: () => void }>(null);
+
   useSlackSettle(!!loaded, () => {
     if (row) state.settle(row);
   });
@@ -802,131 +804,137 @@ export function SlackContent({ children }: { children: ReactNode }) {
     <SidebarInset>
       <ConversationFind
         key={row.channel.id}
-        ref={find}
         room={row.channel}
         state={state}
         users={snapshot.users}
-      />
-      <Messages
-        header={(author) => (
-          <header data-chat-header className="sl-topbar">
-            {row.threadRoot ? (
-              <>
-                {row.channel.user ? (
-                  author(row.channel.user, row.channel.name, 24, () =>
-                    select(roomId(row.channel.id)),
-                  )
+      >
+        {(controls, findMatch, searching) => (
+          <Messages
+            header={(author) => (
+              <header data-chat-header className="sl-topbar">
+                {row.threadRoot ? (
+                  <>
+                    {row.channel.user ? (
+                      author(row.channel.user, row.channel.name, 24, () =>
+                        select(roomId(row.channel.id)),
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        className="sl-header-title cursor-pointer hover:underline"
+                        onClick={() => select(roomId(row.channel.id))}
+                      >
+                        {roomTitle(row.channel)}
+                      </button>
+                    )}
+                    <span aria-hidden="true">›</span>
+                    <span className="sl-header-title">
+                      Thread · <bdi>{row.preview}</bdi>
+                    </span>
+                  </>
+                ) : row.channel.user ? (
+                  author(row.channel.user, row.channel.name, 24)
                 ) : (
-                  <button
-                    type="button"
-                    className="sl-header-title cursor-pointer hover:underline"
-                    onClick={() => select(roomId(row.channel.id))}
-                  >
-                    {roomTitle(row.channel)}
-                  </button>
+                  <span className="sl-header-title">{row.title}</span>
                 )}
-                <span aria-hidden="true">›</span>
-                <span className="sl-header-title">
-                  Thread · <bdi>{row.preview}</bdi>
-                </span>
-              </>
-            ) : row.channel.user ? (
-              author(row.channel.user, row.channel.name, 24)
-            ) : (
-              <span className="sl-header-title">{row.title}</span>
+                {controls}
+                <AddPeople
+                  key={row.channel.id}
+                  room={row.channel}
+                  snapshot={snapshot}
+                  api={state.api}
+                />
+                {loaded && (
+                  <Action
+                    label={
+                      state.isSettled(row) && !state.reminders.saved[row.id]
+                        ? "Un-settle thread"
+                        : "Settle thread"
+                    }
+                    onClick={() => state.settle(row)}
+                  />
+                )}{" "}
+                <Action
+                  label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
+                  aria-pressed={state.muted.has(row.channel.id)}
+                  onClick={() => state.toggleMute(row.channel.id)}
+                />
+                {!row.threadRoot && row.channel.before && (
+                  <Action
+                    label="Load older messages"
+                    disabled={!!state.fetching}
+                    onClick={() => void state.loadHistory(row.channel.id)}
+                  />
+                )}
+                {state.fetching === row.channel.id && <span>Loading history…</span>}
+                {state.historyError && <span role="alert">{state.historyError}</span>}
+              </header>
             )}
-            <Action label="Find in conversation" onClick={() => find.current?.show()} />
-            <AddPeople
-              key={row.channel.id}
-              room={row.channel}
-              snapshot={snapshot}
-              api={state.api}
-            />
-            {loaded && (
-              <Action
-                label={
-                  state.isSettled(row) && !state.reminders.saved[row.id]
-                    ? "Un-settle thread"
-                    : "Settle thread"
-                }
-                onClick={() => state.settle(row)}
-              />
-            )}{" "}
-            <Action
-              label={state.muted.has(row.channel.id) ? "Unmute in T3" : "Mute in T3"}
-              aria-pressed={state.muted.has(row.channel.id)}
-              onClick={() => state.toggleMute(row.channel.id)}
-            />
-            {!row.threadRoot && row.channel.before && (
-              <Action
-                label="Load older messages"
-                disabled={!!state.fetching}
-                onClick={() => void state.loadHistory(row.channel.id)}
+            key={row.id}
+            match={searching ? findMatch : state.match?.ts}
+            channel={row.channel}
+            messages={timeline?.messages ?? row.messages}
+            replies={timeline?.replies}
+            timestampLinks={state.timestampLinks}
+            externalThreads={state.externalThreads}
+            openThread={(ref) => openSlackTarget(state, ref)}
+            forwardToSession={(prompt) => state.pickSession(prompt, () => select(""))}
+            openDirect={async (user) => {
+              const existing = snapshot.channels.find((c) => c.user === user);
+              if (existing) {
+                select(roomId(existing.id));
+                return;
+              }
+              const { channel } = await state.api("directMessage", { user });
+              state.refresh();
+              select(roomId(channel));
+            }}
+            drafts={state.drafts}
+            saved={snapshot.drafts}
+            draftError={state.outbox.draftError}
+            post={(item) => {
+              const sending = state.outbox.post(item);
+              if (item.thread_ts && !row.threadRoot)
+                select(row.channel.id + ":" + item.thread_ts, item.thread_ts);
+              return sending;
+            }}
+            dismiss={state.outbox.dismiss}
+            pending={state.outbox.pending.filter(
+              (item) =>
+                item.channel === row.channel.id &&
+                (item.thread_ts
+                  ? row.messages.some((m) => m.ts === item.thread_ts)
+                  : !row.threadRoot),
+            )}
+            team={snapshot.team}
+            threadRoot={row.threadRoot}
+            viewer={snapshot.viewer}
+            profiles={snapshot.profiles}
+            avatars={snapshot.avatars}
+            users={snapshot.users}
+            emoji={snapshot.emoji}
+            channels={snapshot.channels}
+            api={state.api}
+            refresh={state.refresh}
+            vips={state.vips}
+            toggleVip={state.toggleVip}
+            unread={(ts) => reads.unread(row.channel.id, ts)}
+            reminder={(m) => (
+              <ReminderButton
+                id={timeline?.replies.has(m.ts) ? row.channel.id + ":" + m.ts : row.id}
+                target={target(row.channel.id, m)}
               />
             )}
-            {state.fetching === row.channel.id && <span>Loading history…</span>}
-            {state.historyError && <span role="alert">{state.historyError}</span>}
-          </header>
-        )}
-        key={row.id}
-        match={state.match?.ts}
-        channel={row.channel}
-        messages={timeline?.messages ?? row.messages}
-        replies={timeline?.replies}
-        timestampLinks={state.timestampLinks}
-        externalThreads={state.externalThreads}
-        openThread={(ref) => openSlackTarget(state, ref)}
-        forwardToSession={(prompt) => state.pickSession(prompt, () => select(""))}
-        openDirect={async (user) => {
-          const existing = snapshot.channels.find((c) => c.user === user);
-          if (existing) {
-            select(roomId(existing.id));
-            return;
-          }
-          const { channel } = await state.api("directMessage", { user });
-          state.refresh();
-          select(roomId(channel));
-        }}
-        drafts={state.drafts}
-        saved={snapshot.drafts}
-        draftError={state.outbox.draftError}
-        post={(item) => {
-          const sending = state.outbox.post(item);
-          if (item.thread_ts && !row.threadRoot)
-            select(row.channel.id + ":" + item.thread_ts, item.thread_ts);
-          return sending;
-        }}
-        dismiss={state.outbox.dismiss}
-        pending={state.outbox.pending.filter(
-          (item) =>
-            item.channel === row.channel.id &&
-            (item.thread_ts ? row.messages.some((m) => m.ts === item.thread_ts) : !row.threadRoot),
-        )}
-        team={snapshot.team}
-        threadRoot={row.threadRoot}
-        viewer={snapshot.viewer}
-        profiles={snapshot.profiles}
-        avatars={snapshot.avatars}
-        users={snapshot.users}
-        emoji={snapshot.emoji}
-        channels={snapshot.channels}
-        api={state.api}
-        refresh={state.refresh}
-        vips={state.vips}
-        toggleVip={state.toggleVip}
-        unread={(ts) => reads.unread(row.channel.id, ts)}
-        reminder={(m) => (
-          <ReminderButton
-            id={timeline?.replies.has(m.ts) ? row.channel.id + ":" + m.ts : row.id}
-            target={target(row.channel.id, m)}
+            mark={(ts, value) => {
+              const owner = timeline?.replies.has(ts)
+                ? findMessageRow(all, row.channel.id, ts)
+                : row;
+              if (owner && value === "unread") state.reopen(owner);
+              reads.mark(row.channel.id, ts, value);
+            }}
           />
         )}
-        mark={(ts, value) => {
-          const owner = timeline?.replies.has(ts) ? findMessageRow(all, row.channel.id, ts) : row;
-          if (owner && value === "unread") state.reopen(owner);
-          reads.mark(row.channel.id, ts, value);
-        }}
-      />
+      </ConversationFind>
     </SidebarInset>
   );
 }
@@ -1621,12 +1629,12 @@ function ConversationFind({
   room,
   state,
   users,
-  ref,
+  children,
 }: {
   room: Channel;
   state: Inbox;
   users: Snapshot["users"];
-  ref: React.Ref<{ show: () => void }>;
+  children: (controls: ReactNode, match: string | undefined, searching: boolean) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -1635,7 +1643,11 @@ function ConversationFind({
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [focus, setFocus] = useState(0);
+  const [navigation, setNavigation] = useState(0);
+  const stepRef = useRef<((delta: 1 | -1) => void) | null>(null);
+  const retry = useRef<() => void>(() => {});
   const request = useRef(0);
   useEffect(
     () => () => {
@@ -1645,22 +1657,57 @@ function ConversationFind({
   );
   function show() {
     setOpen(true);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.select();
-    });
+    setFocus((n) => n + 1);
   }
   useSlackFind(show);
-  useImperativeHandle(ref, () => ({ show }));
   const hits = useMemo(
-    () => (open ? conversationHits(room, users, query, remote) : []),
+    () =>
+      open
+        ? conversationHits(room, users, query, remote).flatMap((hit) => {
+            const count = Math.max(1, findThreadSearchOccurrences(hit.text, query.trim()).length);
+            return Array.from({ length: count }, (_, occurrence) => ({
+              ...hit,
+              occurrence,
+              key: hit.ts + ":" + occurrence,
+            }));
+          })
+        : [],
     [open, room, users, query, remote],
   );
-  const index = hits.findIndex((hit) => hit.ts === current);
-  const hit = hits[index < 0 ? 0 : index];
+  const index = hits.findIndex((hit) => hit.key === current);
+  const hit = hits[index];
+  useThreadFindHighlights({
+    container: host,
+    query: open ? query.trim() : "",
+    activeRowId: hit?.ts ?? null,
+    activeOccurrence: hit?.occurrence ?? 0,
+    navigationId: navigation,
+    onActiveRange: (range) => {
+      if (!range || !host) return;
+      const box = range.getBoundingClientRect(),
+        bounds = host.getBoundingClientRect();
+      if (box.top < bounds.top + 100 || box.bottom > bounds.bottom - 130) {
+        const row = range.startContainer.parentElement?.closest("article");
+        row?.scrollIntoView({ block: "center" });
+      }
+    },
+  });
+  const autoFind = useEffectEvent(() => {
+    if (current || busy || !hits.length || error) return;
+    const selected = state.all.find((row) => row.id === state.selected);
+    const visible = new Set(selected?.messages.map((m) => m.ts));
+    const preferred = hits.findIndex((h) => visible.has(h.ts));
+    void go(preferred < 0 ? 0 : preferred);
+  });
+  useEffect(() => {
+    if (!open || !query.trim() || !hits.length || current) return;
+    const timer = setTimeout(autoFind, 180);
+    return () => clearTimeout(timer);
+  }, [open, query, hits.length, current]);
   function change(value: string) {
     request.current++;
     setQuery(value);
+    setNavigation((n) => n + 1);
     setCurrent("");
     setRemote([]);
     setPage(1);
@@ -1670,17 +1717,41 @@ function ConversationFind({
   function close() {
     change("");
     setOpen(false);
+    requestAnimationFrame(() =>
+      host?.querySelector<HTMLElement>('.sl-compose [contenteditable="true"]')?.focus(),
+    );
   }
-  async function step(direction: number) {
-    if (busy || !hits.length) return;
-    const target =
-      hits[
-        index < 0
-          ? direction > 0
-            ? 0
-            : hits.length - 1
-          : (index + direction + hits.length) % hits.length
-      ];
+  useEffect(() => {
+    if (!open) return;
+    function escape(e: KeyboardEvent) {
+      if (
+        e.key !== "Escape" ||
+        e.isComposing ||
+        !host?.querySelector("[data-thread-find-bar]")?.contains(e.target as Node)
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [open, host]);
+  function step(direction: number) {
+    if (!hits.length || busy) return;
+    void go(
+      index < 0
+        ? direction > 0
+          ? 0
+          : hits.length - 1
+        : (index + direction + hits.length) % hits.length,
+    );
+  }
+  async function go(position: number) {
+    const target = hits[position];
+    if (!target) return;
+    retry.current = () => void go(position);
+    setNavigation((n) => n + 1);
     const owner = findMessageRow(state.all, room.id, target.ts);
     const serial = ++request.current;
     setBusy(true);
@@ -1694,9 +1765,8 @@ function ConversationFind({
         state.refresh,
         (id, ts) => {
           if (serial !== request.current) return;
-          setCurrent(target.ts);
-          state.select(id, ts);
-          requestAnimationFrame(() => input.current?.focus());
+          setCurrent(target.key);
+          if (id !== state.selected) state.select(id, ts);
         },
       );
     } catch {
@@ -1706,6 +1776,7 @@ function ConversationFind({
     }
   }
   async function older() {
+    retry.current = () => void older();
     const serial = ++request.current;
     setBusy(true);
     setError("");
@@ -1724,76 +1795,38 @@ function ConversationFind({
       if (serial === request.current) setBusy(false);
     }
   }
-  if (!open) return null;
-  const label = (room.direct ? "" : "#") + room.name;
-  const offset = Math.max(
-    0,
-    (hit?.text.toLowerCase().indexOf(query.trim().toLowerCase()) ?? 0) - 35,
+  const controls = (
+    <>
+      <Action label="Find in conversation" onClick={show} />
+      {open && query.trim() && page > 0 && (
+        <Action
+          label={page === 1 ? "Search Slack" : "Load more results"}
+          disabled={busy}
+          onClick={() => void older()}
+        />
+      )}
+    </>
   );
   return (
-    <div
-      className="sl-find"
-      role="search"
-      aria-label={"Find in " + label}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          close();
-        }
-      }}
-    >
-      <div className="sl-find-controls">
-        <input
-          autoFocus
-          ref={input}
-          type="text"
-          dir="auto"
-          aria-label="Find in conversation and threads"
-          placeholder={"Find in " + label + " and threads"}
-          value={query}
-          onChange={(e) => change(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              e.stopPropagation();
-              void step(e.shiftKey ? -1 : 1);
-            }
-          }}
+    <div className="sl-find-host" ref={setHost} data-thread-find-highlights={open ? "" : undefined}>
+      <div className="sl-find-anchor">
+        <ThreadFindBar
+          open={open}
+          query={query}
+          matchCount={hits.length}
+          activeIndex={Math.max(0, index)}
+          status={busy ? "loading" : error ? "error" : null}
+          onRetry={() => retry.current()}
+          navigationId={navigation}
+          settled={!busy}
+          focusRequestId={focus}
+          onQueryChange={change}
+          stepRef={stepRef}
+          onStep={step}
+          onClose={close}
         />
-        <span role="status">
-          {busy
-            ? "Searching…"
-            : query.trim()
-              ? index >= 0
-                ? index + 1 + " / " + hits.length
-                : hits.length + " matches"
-              : ""}
-        </span>
-        <Action label="Previous match" disabled={!hit || busy} onClick={() => void step(-1)} />
-        <Action label="Next match" disabled={!hit || busy} onClick={() => void step(1)} />
-        <Action label="Close search" onClick={close} />
       </div>
-      {!!query.trim() && (
-        <div className="sl-find-summary">
-          {hit && (
-            <button type="button" disabled={busy} onClick={() => void step(index < 0 ? 1 : 0)}>
-              <strong>{hit.root !== hit.ts ? "Reply" : "Message"}</strong> ·{" "}
-              <bdi>
-                {offset ? "…" : ""}
-                {hit.text.slice(offset, offset + 160)}
-              </bdi>
-            </button>
-          )}
-          {page > 0 && (
-            <button type="button" disabled={busy} onClick={() => void older()}>
-              {page === 1 ? "Search Slack" : "Load more"}
-            </button>
-          )}
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
+      {children(controls, hit?.ts, open)}
     </div>
   );
 }
