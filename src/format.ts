@@ -203,11 +203,38 @@ export function markdown(p: Part): string {
   return value;
 }
 
+function forwardBlocks(note: string, source: Part) {
+  return [
+    {
+      type: "rich_text",
+      elements: [...(note.trim() ? (richText(note.trim())[0].elements ?? []) : []), source],
+    },
+  ];
+}
+export function quoteMessage(channel: string, note: string, text: string) {
+  if (!text.trim()) throw Error("Empty message");
+  if ([...text].length + [...note].length > 39998)
+    throw Error("Message too long to forward intact.");
+  return {
+    channel,
+    blocks: forwardBlocks(note, { type: "rich_text_quote", elements: [{ type: "text", text }] }),
+    unfurl_links: false,
+    unfurl_media: false,
+  };
+}
 export function forwardMessage(channel: string, note: string, permalink?: string) {
   if (!permalink) throw Error("Missing Slack permalink");
   return {
     channel,
     text: [note.trim(), permalink].filter(Boolean).join("\n"),
+    ...(note.trim()
+      ? {
+          blocks: forwardBlocks(note, {
+            type: "rich_text_section",
+            elements: [{ type: "link", url: permalink }],
+          }),
+        }
+      : {}),
     unfurl_links: true,
     unfurl_media: true,
   };

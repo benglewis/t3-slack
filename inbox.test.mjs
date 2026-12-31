@@ -285,3 +285,18 @@ test("settlement ignores backfilled replies and newer read activity until a new 
     true,
   );
 });
+
+import { messageLinkKind } from "./src/inbox.ts";
+test("message routing limits interception to GitHub PRs and Linear tickets", () => {
+  assert.equal(messageLinkKind("https://github.com/o/r/pull/21/files#diff-abc"), "github");
+  assert.equal(messageLinkKind("https://linear.app/acme/issue/DEV-21/task?x=y"), "linear");
+  for (const link of [
+    "https://github.com/o/r/issues/21",
+    "https://github.com/o/r/pull/21x",
+    "https://linear.app/acme/project/foo",
+    "https://linear.app.evil.test/a/issue/DEV-1",
+    "https://example.com@github.com/o/r/pull/1",
+    "http://github.com/o/r/pull/1",
+  ])
+    assert.equal(messageLinkKind(link), undefined);
+});

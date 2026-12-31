@@ -207,3 +207,18 @@ export function withReaction(
     )
     .filter((r) => r.count > 0);
 }
+
+export function messageLinkKind(href: string) {
+  const url = URL.parse(href);
+  if (!url || url.username || url.password) return;
+  if (
+    url.origin === "https://github.com" &&
+    /^\/[^/]+\/[^/]+\/pull\/[1-9]\d*(?:\/|$)/.test(url.pathname)
+  )
+    return "github";
+  if (
+    url.origin === "https://linear.app" &&
+    /^\/[^/]+\/issue\/[A-Z][A-Z0-9_]*-[1-9]\d*(?:\/|$)/.test(url.pathname)
+  )
+    return "linear";
+}

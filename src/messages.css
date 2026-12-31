@@ -623,3 +623,13 @@
 .sl-block-actions [data-style="danger"] {
   color: var(--destructive);
 }
+
+.sl-messages.sl-forward-note {
+  height: auto;
+}
+.sl-forward-note .sl-compose {
+  width: 100%;
+}
+.sl-forward-note .sl-compose .sl-actions button {
+  padding: 3px;
+}

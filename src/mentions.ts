@@ -57,3 +57,11 @@ export function encodeMentions(text: string, bindings: Binding[]) {
   }
   return text;
 }
+
+export function decodeSlackText(s: string) {
+  return s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+}
+
+export function previewText(text: string, users: Record<string, string>) {
+  return decodeSlackText(displayNames(text, users));
+}

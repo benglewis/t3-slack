@@ -115,7 +115,7 @@ await build({
 });
 writeFileSync(
   resolve(dir, "SlackInbox.d.ts"),
-  'import type {ReactNode} from "react"; export function useSlackLinkSettings():{external:boolean;setExternal:((enabled:boolean)=>void)|undefined;connected:boolean;enabled:boolean;setEnabled:((enabled:boolean)=>void)|undefined}; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
+  'import type {ReactNode} from "react"; export function SlackForward(props:{text:string}):ReactNode; export function useSlackLinkSettings():{linear:boolean;setLinear:(enabled:boolean)=>void;external:boolean;setExternal:((enabled:boolean)=>void)|undefined;connected:boolean;enabled:boolean;setEnabled:((enabled:boolean)=>void)|undefined}; export function useSlackPalette(query:string):Array<{id:string;title:string;description:string;keepOpen?:boolean;run:()=>Promise<void>}>; export function SlackSearch(props:{query:string;clear:()=>void}):ReactNode; export function SlackContent(props:{children:ReactNode}):ReactNode; export function SlackProvider(props:{children:ReactNode}):ReactNode; export function useSlackSnoozedCount():number; export function SlackList(props:{sleepingExpanded:boolean;items:ReactNode[];expanded:boolean}):ReactNode;',
 );
 writeFileSync(file, sidebar);
 writeFileSync(
@@ -226,6 +226,15 @@ const search = resolve(dir, "settings/settingsSearch.ts");
 code = readFileSync(search, "utf8");
 const linkSettings = [
   {
+    id: "linear-issue-links",
+    title: "Open Linear tickets in Issues",
+    description: "Open linked Linear tickets in T3 Code from chat and Slack messages.",
+    terms: "Linear issues tickets links external Slack",
+    value: "linear",
+    setter: "setLinear",
+    standalone: true,
+  },
+  {
     id: "slack-timestamp-links",
     title: "Slack timestamp links",
     description: "Open messages in the Slack app when you click a timestamp.",
@@ -272,10 +281,40 @@ for (const item of linkSettings) {
     `        <SettingsRow
           {...setting("${item.id}")}
           devicePreference
-          description={slackLinks.connected ? "${item.description}" : "Connect Slack to configure links."}
-          control={<Switch aria-label="${item.title}" disabled={!slackLinks.connected} checked={slackLinks.${item.value}} onCheckedChange={slackLinks.${item.setter}} />}
+          description={${item.standalone ? "true" : "slackLinks.connected"} ? "${item.description}" : "Connect Slack to configure links."}
+          control={<Switch aria-label="${item.title}" disabled={${item.standalone ? "false" : "!slackLinks.connected"}} checked={slackLinks.${item.value}} onCheckedChange={slackLinks.${item.setter}} />}
         />
 ${time}`,
   );
 }
 writeFileSync(panels, code);
+
+for (const name of ["TimelineUserMessageRow", "TimelineAssistantRows"]) {
+  const path = resolve(dir, "chat/" + name + ".tsx");
+  code = readFileSync(path, "utf8");
+  if (code.includes("<SlackForward ")) continue;
+  if (name === "TimelineUserMessageRow") {
+    const short = '<MessageCopyButton text={text} variant="ghost" />';
+    insert(short, "<SlackForward text={text} />\n              " + short);
+    const full = "        {copyText && (";
+    insert(
+      full,
+      "        {copyText && <SlackForward text={contextClipboardFragment ? copyText : plainText} />}\n" +
+        full,
+    );
+  } else {
+    const meta = "      <AssistantCopyButton";
+    insert(
+      meta,
+      "      {!message.streaming && message.text?.trim() && <SlackForward text={message.text} />}\n" +
+        meta,
+    );
+    const body = "        {row.showAssistantMeta ? (";
+    insert(
+      body,
+      "        {!row.showAssistantMeta && !row.assistantMetaBelow && !row.message.streaming && row.message.text?.trim() && <SlackForward text={row.message.text} />}\n" +
+        body,
+    );
+  }
+  writeFileSync(path, 'import {SlackForward} from "../SlackInbox.js";\n' + code);
+}

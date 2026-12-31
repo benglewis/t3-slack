@@ -73,3 +73,7 @@ export const ProfileTrigger: ComponentType<{
   children: ReactNode;
 }>;
 export function useSlackSettle(enabled: boolean, settle: () => void): void;
+export const MessageLinkRouter: ComponentType<{
+  linear: boolean;
+  classify: (href: string) => "linear" | "github" | undefined;
+}>;

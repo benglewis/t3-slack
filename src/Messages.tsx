@@ -4,7 +4,14 @@ import { Author, type Profile } from "./Author";
 import { Avatar, mentionAvatar } from "./Avatar";
 import { Forward } from "./Forward";
 import type { Destination } from "./inbox";
-import { displayNames, editMentions, encodeMentions, matchingUsers, mentionAt } from "./mentions";
+import {
+  decodeSlackText,
+  displayNames,
+  editMentions,
+  encodeMentions,
+  matchingUsers,
+  mentionAt,
+} from "./mentions";
 import { useMemo, useEffect } from "react";
 import {
   Picker,
@@ -250,28 +257,24 @@ export default function Messages(p: Props) {
     bound.current = [];
     write(displayNames(text, p.users, bound.current));
   }
-  function addMention(id: string, start: number, end: number) {
-    const label = "@" + p.users[id];
-    const tail = draft.slice(end);
-    const before = draft.slice(0, start) + label + (/^[\s.,!?;:)]/.test(tail) ? "" : " ");
-    const next = before + tail;
-    input.current?.requestSelectionRange(next, { start: before.length, end: before.length });
-    setDraft(next, start);
-    bound.current.push({ start, label, id });
-    complete(null);
-    setPicker("");
-    setQuery("");
-    requestAnimationFrame(() => input.current?.focus());
-  }
   const [edit, setEdit] = useState<string>();
   const [thread, setThread] = useState<string>();
   const [time, setTime] = useState("");
 
-  const [picker, setPicker] = useState("");
-  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const input = useRef<EditorHandle>(null);
+  const {
+    input,
+    complete,
+    options,
+    picker,
+    setPicker,
+    setQuery,
+    remember,
+    emoji,
+    popup,
+    composer,
+  } = useSlackComposer(p, draft, bound, setDraft, busy, setError, react);
   const [scheduling, setScheduling] = useState(false);
   const channel = p.channel.id;
   const target = thread ?? p.threadRoot;
@@ -295,43 +298,6 @@ export default function Messages(p: Props) {
     replaceFiles(next);
     input.current?.focus();
   }
-  const recentKey = "slack.emoji:" + p.team + ":" + p.viewer;
-  const [recent, setRecent] = useState<string[]>(() =>
-    JSON.parse(localStorage.getItem(recentKey) ?? "[]"),
-  );
-  const [limit, setLimit] = useState(120);
-  const recentRef = useRef(recent);
-  function remember(name: string) {
-    const next = recentEmoji(recentRef.current, name);
-    recentRef.current = next;
-    setRecent(next);
-    try {
-      localStorage.setItem(recentKey, JSON.stringify(next));
-    } catch {
-      setError("Couldn’t save recent emoji on this device.");
-    }
-  }
-
-  function emoji(name: string, tone?: number) {
-    const [base, modifier] = name.split("::skin-tone-");
-    if (modifier) tone = Number(modifier);
-    let key = base;
-    const seen = new Set<string>();
-    while (p.emoji[key]?.startsWith("alias:") && !seen.has(key)) {
-      seen.add(key);
-      key = p.emoji[key]!.slice(6);
-    }
-    const url = p.emoji[key];
-    if (url?.startsWith("https://"))
-      return <img className="sl-emoji" src={url} loading="lazy" alt={":" + name + ":"} />;
-    const glyph = standard.get(key);
-    if (glyph && tone && tone >= 2 && tone <= 6) {
-      const [first, ...tail] = [...glyph];
-      return first + String.fromCodePoint(0x1f3f9 + tone) + tail.join("");
-    }
-    return glyph ?? ":" + name + ":";
-  }
-
   const [failedLink, setFailedLink] = useState("");
   function messageLink(url: string, label?: string) {
     const ref = slackTarget(url);
@@ -539,7 +505,7 @@ export default function Messages(p: Props) {
       }
       if (s.startsWith("http")) return <span key={key}>{messageLink(s)}</span>;
       if (/^:[\w+-]+:$/.test(s)) return <span key={key}>{emoji(s.slice(1, -1))}</span>;
-      return s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+      return decodeSlackText(s);
     });
   }
 
@@ -661,44 +627,6 @@ export default function Messages(p: Props) {
       p.refresh();
     }
   }
-  const [completion, complete] = useState<ReturnType<typeof mentionAt>>(null);
-  const [active, highlight] = useState(0);
-  const [shown, show] = useState(40);
-  const options = useMemo(
-    () => (completion ? matchingUsers(p.users, completion.term) : []),
-    [p.users, completion],
-  );
-  const chosen = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    chosen.current?.scrollIntoView({ block: "nearest" });
-  }, [active, completion]);
-  function choose(id: string) {
-    if (!completion || !input.current) return;
-    addMention(id, completion.start, completion.end);
-  }
-  function formatLines(style: keyof typeof paragraphStyles) {
-    const editor = input.current;
-    if (!editor || busy) return;
-    const result = formatParagraphs(draft, editor.readSelectionRange(), style);
-    const bindings = bound.current.map((b) => ({ ...b, start: result.offset(b.start) }));
-    editor.requestSelectionRange(result.text, result.range);
-    setDraft(result.text);
-    bound.current = bindings;
-    complete(null);
-    setPicker("");
-    requestAnimationFrame(() => editor.focus());
-  }
-  function insert(value: string, after = "") {
-    const el = input.current;
-    if (!el) return;
-    const { start: a, end: b } = el.readSelectionRange();
-    const next = draft.slice(0, a) + value + draft.slice(a, b) + after + draft.slice(b);
-    el.requestSelectionRange(next, { start: a + value.length, end: b + value.length });
-    setDraft(next);
-    setPicker("");
-    setQuery("");
-    requestAnimationFrame(() => el.focus());
-  }
   const [approval, setApproval] = useState<{
     id: string;
     destination: string;
@@ -725,132 +653,6 @@ export default function Messages(p: Props) {
       setApproval((current) => (current?.id === approval.id ? { ...approval, status } : current));
     }
   }
-  function popup(label: string, id: string, m?: SlackMessage) {
-    return (
-      <Picker
-        label={label}
-        open={picker === id}
-        onOpenChange={(open) => {
-          setLimit(120);
-          setPicker((current) => (open ? id : current === id ? "" : current));
-          setQuery("");
-        }}
-      >
-        {picker === id &&
-          (label === "Forward" && m ? (
-            <Forward
-              rooms={p.channels}
-              busy={busy}
-              send={(destination, note) =>
-                void run(async () => {
-                  const { permalink } = await call("chat.getPermalink", {
-                    channel,
-                    message_ts: m.ts,
-                  });
-                  const { previewId } = await call(
-                    "chat.postMessage",
-                    forwardMessage(destination, note, permalink),
-                  );
-                  const room = p.channels.find((c) => c.id === destination);
-                  setApproval(
-                    previewId && room
-                      ? {
-                          id: previewId,
-                          destination: (room.direct ? "" : "#") + room.name,
-                          source: m.ts,
-                        }
-                      : undefined,
-                  );
-                })
-              }
-            />
-          ) : (
-            menu(m)
-          ))}
-      </Picker>
-    );
-  }
-  function menu(m?: SlackMessage) {
-    const people = picker === "mention";
-    const term = query.trim().toLowerCase().replace(/^:|:$/g, "");
-    const names = people
-      ? []
-      : [...new Set([...Object.keys(p.emoji), ...standard.keys()])].filter((id) =>
-          id.toLowerCase().includes(term),
-        );
-    const favorites = recent.filter((id) => names.includes(id));
-    const groups = people
-      ? [{ title: "People", ids: matchingUsers(p.users, term).slice(0, limit) }]
-      : [
-          { title: "Recently used", ids: favorites },
-          {
-            title: "All emoji",
-            ids: names.filter((id) => !favorites.includes(id)).slice(0, limit),
-          },
-        ];
-    return (
-      <div className="sl-menu" data-people={people}>
-        <input
-          autoFocus
-          aria-label={people ? "Find a person" : "Find emoji"}
-          placeholder={people ? "Find a person" : "Find emoji"}
-          value={query}
-          onChange={(e) => {
-            setLimit(120);
-            setQuery(e.target.value);
-          }}
-        />
-        <div
-          key={term}
-          className="sl-menu-scroll"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) setLimit((n) => n + 120);
-          }}
-        >
-          {groups.map(
-            (g) =>
-              g.ids.length > 0 && (
-                <section key={g.title}>
-                  <strong>{g.title}</strong>
-                  <div>
-                    {g.ids.map((id) => (
-                      <button
-                        type="button"
-                        key={id}
-                        aria-label={people ? p.users[id] : id}
-                        title={people ? p.users[id] : id}
-                        onClick={() => {
-                          if (people) {
-                            const range = input.current?.readSelectionRange();
-                            if (range) addMention(id, range.start, range.end);
-                          } else if (m) react(m, id);
-                          else {
-                            remember(id);
-                            insert(":" + id + ":");
-                          }
-                        }}
-                      >
-                        {people ? (
-                          <>
-                            <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
-                            {p.users[id]}
-                          </>
-                        ) : (
-                          emoji(id)
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              ),
-          )}
-        </div>
-        {groups.every((g) => !g.ids.length) && <p>No matches</p>}
-      </div>
-    );
-  }
-
   function renderAuthor(
     id: string | undefined,
     name: string,
@@ -1187,7 +989,41 @@ export default function Messages(p: Props) {
                         input.current?.focus();
                       }}
                     />
-                    {popup("Forward", "f" + m.ts, m)}
+                    <Picker
+                      label="Forward"
+                      open={picker === "f" + m.ts}
+                      onOpenChange={(open) => setPicker(open ? "f" + m.ts : "")}
+                    >
+                      {picker === "f" + m.ts && (
+                        <Forward
+                          rooms={p.channels}
+                          directory={p}
+                          busy={busy}
+                          send={(destination, note) =>
+                            void run(async () => {
+                              const { permalink } = await call("chat.getPermalink", {
+                                channel,
+                                message_ts: m.ts,
+                              });
+                              const { previewId } = await call(
+                                "chat.postMessage",
+                                forwardMessage(destination, note, permalink),
+                              );
+                              const room = p.channels.find((c) => c.id === destination);
+                              setApproval(
+                                previewId && room
+                                  ? {
+                                      id: previewId,
+                                      destination: (room.direct ? "" : "#") + room.name,
+                                      source: m.ts,
+                                    }
+                                  : undefined,
+                              );
+                            })
+                          }
+                        />
+                      )}
+                    </Picker>
                     {m.user === p.viewer && (
                       <>
                         <Action
@@ -1220,156 +1056,81 @@ export default function Messages(p: Props) {
             );
           }}
         />
-        <div
-          className="sl-compose-wrap"
-          onBlur={(e) => {
-            if (e.target.isContentEditable) complete(null);
-          }}
-          onKeyDownCapture={(e) => {
-            if (
-              !options.length ||
-              e.nativeEvent.isComposing ||
-              e.metaKey ||
-              e.ctrlKey ||
-              e.altKey ||
-              e.shiftKey
-            )
-              return;
-            if (!["ArrowDown", "ArrowUp", "Escape", "Enter", "Tab"].includes(e.key)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.key === "Escape") complete(null);
-            else if (e.key === "Enter" || e.key === "Tab") choose(options[active]);
-            else {
-              const next = Math.max(
-                0,
-                Math.min(options.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)),
-              );
-              show((n) => Math.max(n, next + 1));
-              highlight(next);
-            }
-          }}
-        >
-          {options.length > 0 && (
-            <div
-              className="sl-suggestions"
-              role="listbox"
-              aria-label="Slack users"
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) show((n) => n + 40);
-              }}
-            >
-              {options.slice(0, shown).map((id, i) => (
-                <button
-                  key={id}
-                  ref={active === i ? chosen : null}
-                  type="button"
-                  tabIndex={-1}
-                  role="option"
-                  aria-selected={active === i}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => choose(id)}
-                >
-                  <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
-                  {p.users[id]} <span>{id}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          <div
-            className="sl-compose"
-            data-chat-composer-form="true"
-            onPasteCapture={(e) => {
+        {composer({
+          allowEmpty: !!uploads.length,
+          placeholder: target ? "Reply in thread" : "Message " + p.channel.name,
+          send,
+          events: {
+            onPasteCapture: (e) => {
               if (e.clipboardData.files.length) {
                 e.preventDefault();
                 e.stopPropagation();
                 attach(e.clipboardData.files);
               }
-            }}
-            onDragOverCapture={(e) => {
+            },
+            onDragOverCapture: (e) => {
               if (e.dataTransfer.types.includes("Files")) {
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = "copy";
               }
-            }}
-            onDropCapture={(e) => {
+            },
+            onDropCapture: (e) => {
               if (e.dataTransfer.files.length) {
                 e.preventDefault();
                 e.stopPropagation();
                 attach(e.dataTransfer.files);
               }
-            }}
-          >
-            {(saveFailed || p.draftError) && (
-              <div role="alert">Couldn’t sync draft with the companion.</div>
-            )}
-            {failedLink && (
-              <div role="alert">
-                Couldn’t open this message here. {link(failedLink, "Open in Slack")}{" "}
-                <Action label="Cancel" onClick={() => setFailedLink("")} />
-              </div>
-            )}
-            {error && <div role="alert">{error}</div>}
-            {(edit || thread) && (
-              <div>
-                {edit
-                  ? "Editing message"
-                  : "Replying to " +
-                    (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
-                <Action label="Cancel" onClick={() => (edit ? reset() : switchReply())} />
-              </div>
-            )}
-
-            <input
-              hidden
-              multiple
-              type="file"
-              ref={pickerRef}
-              onChange={(e) => {
-                if (e.target.files?.length) attach(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            {!!uploads.length && (
-              <div className="sl-files">
-                {uploads.map((file, i) => (
-                  <Attachment
-                    file={file}
-                    key={i + file.name + file.lastModified}
-                    remove={() => replaceFiles(uploads.filter((_, index) => index !== i))}
-                  />
-                ))}
-              </div>
-            )}
-            <Editor
-              hasFiles={!!uploads.length}
-              avatars={bound.current.map(({ id, label, start }) => ({
-                start,
-                label,
-                key: JSON.stringify([id, label, p.avatars?.[id]]),
-                render: () => mentionAvatar(label.slice(1), p.avatars?.[id]),
-              }))}
-              editorRef={input}
-              disabled={busy}
-              value={draft}
-              change={(text, caret) => {
-                setDraft(text, caret);
-                const candidate = bound.current.some(
-                  (b) => caret > b.start && caret <= b.start + b.label.length,
-                )
-                  ? null
-                  : mentionAt(text, caret);
-                const range = candidate && input.current?.readSelectionRange();
-                complete(range && range.start !== range.end ? null : candidate);
-                highlight(0);
-                show(40);
-              }}
-              send={send}
-              placeholder={target ? "Reply in thread" : "Message " + p.channel.name}
-            />
-            <div className="sl-actions">
+            },
+          },
+          before: (
+            <>
+              {" "}
+              {(saveFailed || p.draftError) && (
+                <div role="alert">Couldn’t sync draft with the companion.</div>
+              )}
+              {failedLink && (
+                <div role="alert">
+                  Couldn’t open this message here. {link(failedLink, "Open in Slack")}{" "}
+                  <Action label="Cancel" onClick={() => setFailedLink("")} />
+                </div>
+              )}
+              {error && <div role="alert">{error}</div>}
+              {(edit || thread) && (
+                <div>
+                  {edit
+                    ? "Editing message"
+                    : "Replying to " +
+                      (p.messages.find((m) => m.ts === thread)?.text ?? "thread").slice(0, 80)}{" "}
+                  <Action label="Cancel" onClick={() => (edit ? reset() : switchReply())} />
+                </div>
+              )}
+              <input
+                hidden
+                multiple
+                type="file"
+                ref={pickerRef}
+                onChange={(e) => {
+                  if (e.target.files?.length) attach(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              {!!uploads.length && (
+                <div className="sl-files">
+                  {uploads.map((file, i) => (
+                    <Attachment
+                      file={file}
+                      key={i + file.name + file.lastModified}
+                      remove={() => replaceFiles(uploads.filter((_, index) => index !== i))}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          ),
+          leading: (
+            <>
+              {" "}
               {!edit && !scheduling && (
                 <Action
                   label="Attach files"
@@ -1377,41 +1138,11 @@ export default function Messages(p: Props) {
                   onClick={() => pickerRef.current?.click()}
                 />
               )}
-              <Picker
-                label="Paragraph styles"
-                open={picker === "paragraph"}
-                onOpenChange={(open) => setPicker(open ? "paragraph" : "")}
-              >
-                <div className="sl-paragraphs">
-                  {(Object.keys(paragraphStyles) as (keyof typeof paragraphStyles)[]).map(
-                    (style) => (
-                      <button
-                        key={style}
-                        type="button"
-                        data-style={style}
-                        disabled={busy}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => formatLines(style)}
-                      >
-                        {paragraphStyles[style]}
-                      </button>
-                    ),
-                  )}
-                </div>
-              </Picker>
-              <Action
-                label="Block quote"
-                disabled={busy}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => formatLines("quote")}
-              />
-              <Action label="Bold" onClick={() => insert("**", "**")} />
-              <Action label="Italic" onClick={() => insert("_", "_")} />
-              <Action label="Strike" onClick={() => insert("~~", "~~")} />
-              <Action label="Code" onClick={() => insert("`", "`")} />
-              <Action label="Link" onClick={() => insert("[", "](https://)")} />
-              {popup("Mention", "mention")}
-              {popup("Emoji", "emoji")}
+            </>
+          ),
+          after: (
+            <>
+              {" "}
               {!edit && !uploads.length && (
                 <Action
                   label="Schedule"
@@ -1439,10 +1170,409 @@ export default function Messages(p: Props) {
                   onClick={send}
                 />
               </span>
-            </div>
+            </>
+          ),
+        })}
+      </div>
+    </>
+  );
+}
+
+export type Directory = Pick<Props, "users" | "avatars" | "emoji" | "team" | "viewer">;
+function useSlackComposer(
+  p: Directory,
+  draft: string,
+  bound: { current: Parameters<typeof encodeMentions>[1] },
+  setDraft: (text: string, caret?: number) => void,
+  busy: boolean,
+  setError: (error: string) => void,
+  react?: (m: SlackMessage, name: string) => Promise<void>,
+) {
+  function addMention(id: string, start: number, end: number) {
+    const label = "@" + p.users[id];
+    const tail = draft.slice(end);
+    const before = draft.slice(0, start) + label + (/^[\s.,!?;:)]/.test(tail) ? "" : " ");
+    const next = before + tail;
+    input.current?.requestSelectionRange(next, { start: before.length, end: before.length });
+    setDraft(next, start);
+    bound.current.push({ start, label, id });
+    complete(null);
+    setPicker("");
+    setQuery("");
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  const [picker, setPicker] = useState("");
+  const [query, setQuery] = useState("");
+  const input = useRef<EditorHandle>(null);
+  const recentKey = "slack.emoji:" + p.team + ":" + p.viewer;
+  const [recent, setRecent] = useState<string[]>(() =>
+    JSON.parse(localStorage.getItem(recentKey) ?? "[]"),
+  );
+  const [limit, setLimit] = useState(120);
+  const recentRef = useRef(recent);
+  function remember(name: string) {
+    const next = recentEmoji(recentRef.current, name);
+    recentRef.current = next;
+    setRecent(next);
+    try {
+      localStorage.setItem(recentKey, JSON.stringify(next));
+    } catch {
+      setError("Couldn’t save recent emoji on this device.");
+    }
+  }
+
+  function emoji(name: string, tone?: number) {
+    const [base, modifier] = name.split("::skin-tone-");
+    if (modifier) tone = Number(modifier);
+    let key = base;
+    const seen = new Set<string>();
+    while (p.emoji[key]?.startsWith("alias:") && !seen.has(key)) {
+      seen.add(key);
+      key = p.emoji[key]!.slice(6);
+    }
+    const url = p.emoji[key];
+    if (url?.startsWith("https://"))
+      return <img className="sl-emoji" src={url} loading="lazy" alt={":" + name + ":"} />;
+    const glyph = standard.get(key);
+    if (glyph && tone && tone >= 2 && tone <= 6) {
+      const [first, ...tail] = [...glyph];
+      return first + String.fromCodePoint(0x1f3f9 + tone) + tail.join("");
+    }
+    return glyph ?? ":" + name + ":";
+  }
+
+  const [completion, complete] = useState<ReturnType<typeof mentionAt>>(null);
+  const [active, highlight] = useState(0);
+  const [shown, show] = useState(40);
+  const options = useMemo(
+    () => (completion ? matchingUsers(p.users, completion.term) : []),
+    [p.users, completion],
+  );
+  const chosen = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    chosen.current?.scrollIntoView({ block: "nearest" });
+  }, [active, completion]);
+  function choose(id: string) {
+    if (!completion || !input.current) return;
+    addMention(id, completion.start, completion.end);
+  }
+  function formatLines(style: keyof typeof paragraphStyles) {
+    const editor = input.current;
+    if (!editor || busy) return;
+    const result = formatParagraphs(draft, editor.readSelectionRange(), style);
+    const bindings = bound.current.map((b) => ({ ...b, start: result.offset(b.start) }));
+    editor.requestSelectionRange(result.text, result.range);
+    setDraft(result.text);
+    bound.current = bindings;
+    complete(null);
+    setPicker("");
+    requestAnimationFrame(() => editor.focus());
+  }
+  function insert(value: string, after = "") {
+    const el = input.current;
+    if (!el) return;
+    const { start: a, end: b } = el.readSelectionRange();
+    const next = draft.slice(0, a) + value + draft.slice(a, b) + after + draft.slice(b);
+    el.requestSelectionRange(next, { start: a + value.length, end: b + value.length });
+    setDraft(next);
+    setPicker("");
+    setQuery("");
+    requestAnimationFrame(() => el.focus());
+  }
+  function popup(label: string, id: string, m?: SlackMessage) {
+    return (
+      <Picker
+        label={label}
+        open={picker === id}
+        onOpenChange={(open) => {
+          setLimit(120);
+          setPicker((current) => (open ? id : current === id ? "" : current));
+          setQuery("");
+        }}
+      >
+        {picker === id && menu(m)}
+      </Picker>
+    );
+  }
+  function menu(m?: SlackMessage) {
+    const people = picker === "mention";
+    const term = query.trim().toLowerCase().replace(/^:|:$/g, "");
+    const names = people
+      ? []
+      : [...new Set([...Object.keys(p.emoji), ...standard.keys()])].filter((id) =>
+          id.toLowerCase().includes(term),
+        );
+    const favorites = recent.filter((id) => names.includes(id));
+    const groups = people
+      ? [{ title: "People", ids: matchingUsers(p.users, term).slice(0, limit) }]
+      : [
+          { title: "Recently used", ids: favorites },
+          {
+            title: "All emoji",
+            ids: names.filter((id) => !favorites.includes(id)).slice(0, limit),
+          },
+        ];
+    return (
+      <div className="sl-menu" data-people={people}>
+        <input
+          autoFocus
+          aria-label={people ? "Find a person" : "Find emoji"}
+          placeholder={people ? "Find a person" : "Find emoji"}
+          value={query}
+          onChange={(e) => {
+            setLimit(120);
+            setQuery(e.target.value);
+          }}
+        />
+        <div
+          key={term}
+          className="sl-menu-scroll"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) setLimit((n) => n + 120);
+          }}
+        >
+          {groups.map(
+            (g) =>
+              g.ids.length > 0 && (
+                <section key={g.title}>
+                  <strong>{g.title}</strong>
+                  <div>
+                    {g.ids.map((id) => (
+                      <button
+                        type="button"
+                        key={id}
+                        aria-label={people ? p.users[id] : id}
+                        title={people ? p.users[id] : id}
+                        onClick={() => {
+                          if (people) {
+                            const range = input.current?.readSelectionRange();
+                            if (range) addMention(id, range.start, range.end);
+                          } else if (m) void react?.(m, id);
+                          else {
+                            remember(id);
+                            insert(":" + id + ":");
+                          }
+                        }}
+                      >
+                        {people ? (
+                          <>
+                            <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
+                            {p.users[id]}
+                          </>
+                        ) : (
+                          emoji(id)
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ),
+          )}
+        </div>
+        {groups.every((g) => !g.ids.length) && <p>No matches</p>}
+      </div>
+    );
+  }
+
+  function composer({
+    allowEmpty,
+    placeholder,
+    send,
+    events,
+    before,
+    leading,
+    after,
+  }: {
+    allowEmpty: boolean;
+    placeholder: string;
+    send: () => void;
+    events?: Pick<
+      import("react").HTMLAttributes<HTMLDivElement>,
+      "onPasteCapture" | "onDropCapture" | "onDragOverCapture"
+    >;
+    before?: ReactNode;
+    leading?: ReactNode;
+    after: ReactNode;
+  }) {
+    return (
+      <div
+        className="sl-compose-wrap"
+        onBlur={(e) => {
+          if (e.target.isContentEditable) complete(null);
+        }}
+        onKeyDownCapture={(e) => {
+          if (
+            !options.length ||
+            e.nativeEvent.isComposing ||
+            e.metaKey ||
+            e.ctrlKey ||
+            e.altKey ||
+            e.shiftKey
+          )
+            return;
+          if (!["ArrowDown", "ArrowUp", "Escape", "Enter", "Tab"].includes(e.key)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === "Escape") complete(null);
+          else if (e.key === "Enter" || e.key === "Tab") choose(options[active]);
+          else {
+            const next = Math.max(
+              0,
+              Math.min(options.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)),
+            );
+            show((n) => Math.max(n, next + 1));
+            highlight(next);
+          }
+        }}
+      >
+        {options.length > 0 && (
+          <div
+            className="sl-suggestions"
+            role="listbox"
+            aria-label="Slack users"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) show((n) => n + 40);
+            }}
+          >
+            {options.slice(0, shown).map((id, i) => (
+              <button
+                key={id}
+                ref={active === i ? chosen : null}
+                type="button"
+                tabIndex={-1}
+                role="option"
+                aria-selected={active === i}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => choose(id)}
+              >
+                <Avatar size={30} name={p.users[id]} url={p.avatars?.[id]} />
+                {p.users[id]} <span>{id}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="sl-compose" data-chat-composer-form="true" {...events}>
+          {before}
+          <Editor
+            hasFiles={allowEmpty}
+            avatars={bound.current.map(({ id, label, start }) => ({
+              start,
+              label,
+              key: JSON.stringify([id, label, p.avatars?.[id]]),
+              render: () => mentionAvatar(label.slice(1), p.avatars?.[id]),
+            }))}
+            editorRef={input}
+            disabled={busy}
+            value={draft}
+            change={(text, caret) => {
+              setDraft(text, caret);
+              const candidate = bound.current.some(
+                (b) => caret > b.start && caret <= b.start + b.label.length,
+              )
+                ? null
+                : mentionAt(text, caret);
+              const range = candidate && input.current?.readSelectionRange();
+              complete(range && range.start !== range.end ? null : candidate);
+              highlight(0);
+              show(40);
+            }}
+            send={send}
+            placeholder={placeholder}
+          />
+          <div className="sl-actions">
+            {leading}
+            <Picker
+              label="Paragraph styles"
+              open={picker === "paragraph"}
+              onOpenChange={(open) => setPicker(open ? "paragraph" : "")}
+            >
+              <div className="sl-paragraphs">
+                {(Object.keys(paragraphStyles) as (keyof typeof paragraphStyles)[]).map((style) => (
+                  <button
+                    key={style}
+                    type="button"
+                    data-style={style}
+                    disabled={busy}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => formatLines(style)}
+                  >
+                    {paragraphStyles[style]}
+                  </button>
+                ))}
+              </div>
+            </Picker>
+            <Action
+              label="Block quote"
+              disabled={busy}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => formatLines("quote")}
+            />
+            <Action label="Bold" onClick={() => insert("**", "**")} />
+            <Action label="Italic" onClick={() => insert("_", "_")} />
+            <Action label="Strike" onClick={() => insert("~~", "~~")} />
+            <Action label="Code" onClick={() => insert("`", "`")} />
+            <Action label="Link" onClick={() => insert("[", "](https://)")} />
+            {popup("Mention", "mention")}
+            {popup("Emoji", "emoji")}
+            {after}{" "}
           </div>
         </div>
       </div>
-    </>
+    );
+  }
+  return {
+    input,
+    complete,
+    options,
+    picker,
+    setPicker,
+    setQuery,
+    remember,
+    emoji,
+    popup,
+    composer,
+  };
+}
+export function ForwardNote({
+  directory,
+  busy,
+  send,
+}: {
+  directory: Directory;
+  busy: boolean;
+  send: (note: string) => void;
+}) {
+  const [draft, write] = useState("");
+  const [error, setError] = useState("");
+  const bound = useRef<Parameters<typeof encodeMentions>[1]>([]);
+  const { composer, input } = useSlackComposer(
+    directory,
+    draft,
+    bound,
+    (text, caret) => {
+      bound.current = editMentions(draft, text, bound.current, caret);
+      write(text);
+    },
+    busy,
+    setError,
+  );
+  useEffect(() => {
+    input.current?.focus();
+  }, [input]);
+  function submit() {
+    if (!busy) send(encodeMentions(draft, bound.current).trim());
+  }
+  return (
+    <div className="sl-messages sl-forward-note">
+      {error && <div role="alert">{error}</div>}
+      {composer({
+        allowEmpty: true,
+        placeholder: "Add a message (optional)",
+        send: submit,
+        after: <Action label="Send" disabled={busy} onClick={submit} />,
+      })}
+    </div>
   );
 }

@@ -111,3 +111,15 @@ The profile is separate from T3's browser and uses Playwright's private connecti
 ### Share a forwarded message preview
 
 After forwarding, choose **Show preview** within ten minutes only if everyone in the destination may see the original message. This uses the dedicated Chrome profile configured with `node service.mjs browser-login`. Opening the destination can mark messages read. T3 clicks only a matching English preview control on the exact forwarded message. If Slack already expanded the link or the prompt is missing or ambiguous, check the message in Slack.
+
+### Forward to Slack
+
+Choose **Forward to Slack** beside a T3 message, review the quoted text, and select a channel or DM. Add an optional note with the formatting toolbar, mentions or emoji, then choose **Send**. The quote preserves literal text, including Markdown and code. Everyone in the destination can read it. Files and surrounding conversation history stay in T3.
+
+When forwarding a Slack message, the same composer adds a note above the original permalink.
+
+### Open GitHub and Linear links in T3
+
+For Slack and T3 messages, use the existing pull request link setting in Integrations and **Settings → General → Open Linear tickets in Issues**. Linear links default to opening in T3. Connect the relevant repository or Linear workspace first. Slack uses the primary environment. Unresolved links open externally.
+
+After opening a link in T3, choose **Open on GitHub** or **Open in Linear** in the brief notification to open the original URL externally once. The setting stays unchanged.

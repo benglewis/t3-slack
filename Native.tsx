@@ -43,6 +43,7 @@ export { SidebarInset } from "./ui/sidebar";
 export { MessageAuthorHeading, TimelineRowTimestamp } from "./chat/TimelineRowParts";
 
 const icons = {
+  "Forward to Slack": Forward,
   "Mute in T3": Bell,
   "Unmute in T3": BellOff,
   "Load older messages": HistoryIcon,
@@ -360,4 +361,88 @@ export function useSlackSettle(enabled, settle) {
       },
     });
   }, [enabled]);
+}
+
+import { useOpenChangeRequestLink } from "../lib/openPullRequestLink";
+import { useOpenIssueLink } from "../lib/openIssueLink";
+import { ISSUES_PANEL_REF } from "../rightPanelStore";
+import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { issueTrackerEnvironment } from "../state/issueTrackers";
+import { ensureLocalApi } from "../localApi";
+import { toastManager } from "./ui/toast";
+
+export function MessageLinkRouter({ linear, classify }) {
+  const router = useRouter();
+  const primary = usePrimaryEnvironmentId();
+  const github = useClientSettings((s) => s.pullRequestLinksOpenInApp);
+  const openPr = useOpenChangeRequestLink();
+  const openIssue = useOpenIssueLink(undefined, ISSUES_PANEL_REF);
+  const connections = useAtomQueryRunner(issueTrackerEnvironment.connections, {
+    reportFailure: false,
+  });
+  const follow = useEffectEvent(async (event, active) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    const anchor = event.target?.closest?.("a[href]");
+    if (!anchor?.closest(".sl-messages,[data-message-id],.chat-markdown")) return;
+    const href = anchor.href;
+    const kind = classify(href);
+    if (!kind) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const external = () =>
+      ensureLocalApi()
+        .shell.openExternal(href)
+        .catch(() =>
+          toastManager.add({ type: "error", title: "Couldn’t open the link externally" }),
+        );
+    const location = router.state.location;
+    const environmentId = anchor.closest(".sl-messages")
+      ? primary
+      : (router.state.matches.at(-1)?.params?.environmentId ?? primary);
+    let opened = false;
+    try {
+      if (kind === "github" && github)
+        opened = openPr(event, href, undefined, environmentId ?? undefined);
+      if (kind === "linear" && linear && environmentId) {
+        const result = await connections({ environmentId, input: {} });
+        if (!active() || router.state.location !== location) return;
+        if (result._tag === "Success") opened = openIssue(event, href, environmentId, result.value);
+      }
+    } catch {
+      opened = false;
+    }
+    if (!opened) return void external();
+    const id = toastManager.add({
+      title: kind === "github" ? "Opened in Pull Requests" : "Opened in Issues",
+      timeout: 6500,
+      actionProps: {
+        children: kind === "github" ? "Open on GitHub" : "Open in Linear",
+        onClick: () => {
+          toastManager.close(id);
+          void external();
+        },
+      },
+    });
+  });
+  useEffect(() => {
+    let revision = 0;
+    function click(event) {
+      const current = ++revision;
+      void follow(event, () => current === revision);
+    }
+    document.addEventListener("click", click, true);
+    return () => {
+      revision++;
+      document.removeEventListener("click", click, true);
+    };
+  }, []);
+  return null;
 }

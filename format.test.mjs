@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   forwardMessage,
+  quoteMessage,
   messageButtons,
   messageLines,
   richText,
@@ -31,7 +32,7 @@ test("Slack blocks preserve lists, quotes, code and link labels", () => {
   assert.equal(linkLabel("https://linear.app/team/issue/T-1/foo-bar"), "T-1 · foo bar");
 });
 
-import { displayNames, editMentions, encodeMentions } from "./src/mentions.ts";
+import { previewText, displayNames, editMentions, encodeMentions } from "./src/mentions.ts";
 import { slackTarget } from "./src/format.ts";
 test("display names preserve distinct Slack identities across insertions and edits", () => {
   const bindings = [];
@@ -125,8 +126,39 @@ test("forward requests a Slack preview for the original reply with or without a 
     assert.deepEqual(forwardMessage("D2", note, url), {
       channel: "D2",
       text: note.trim() ? note + "\n" + url : url,
+      ...(note.trim()
+        ? {
+            blocks: [
+              {
+                type: "rich_text",
+                elements: [
+                  ...richText(note)[0].elements,
+                  { type: "rich_text_section", elements: [{ type: "link", url }] },
+                ],
+              },
+            ],
+          }
+        : {}),
       unfurl_links: true,
       unfurl_media: true,
     });
   assert.throws(() => forwardMessage("D2", "note"), /Missing Slack permalink/);
+});
+
+test("sidebar previews decode Slack escapes once after resolving mentions", () => {
+  assert.equal(
+    previewText("&gt; For the memory leak, <@U1> &amp; &lt;@U1&gt; &amp;gt;", { U1: "Pat" }),
+    "> For the memory leak, @Pat & <@U1> &gt;",
+  );
+});
+
+test("T3 quotes keep raw Markdown and mention syntax literal, with rich notes", () => {
+  const text = " **literal**\n<@U1> & <tag>\n";
+  const result = quoteMessage("C2", "**Review** <@U2>", text);
+  const [note, quote] = result.blocks[0].elements;
+  assert.equal(note.elements[0].style.bold, true);
+  assert.equal(note.elements.at(-1).user_id, "U2");
+  assert.deepEqual(quote, { type: "rich_text_quote", elements: [{ type: "text", text }] });
+  assert.deepEqual(quoteMessage("C2", "", text).blocks[0].elements, [quote]);
+  assert.throws(() => quoteMessage("C2", "", "a".repeat(40001)), /too long/);
 });

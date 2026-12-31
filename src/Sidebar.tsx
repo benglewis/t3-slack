@@ -1,7 +1,8 @@
 import type { Profile } from "./Author";
 import { Avatar } from "./Avatar";
-import { displayNames, matchingUsers } from "./mentions";
-import { RateNotice } from "./SlackNative";
+import { previewText, matchingUsers } from "./mentions";
+import { messageLinkKind } from "./inbox";
+import { MessageLinkRouter, RateNotice } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
 import {
   createContext,
@@ -24,7 +25,8 @@ import {
   useSlackSettle,
 } from "./SlackNative";
 import Messages, { type SlackMessage } from "./Messages";
-import { slackTarget } from "./format";
+import { Forward } from "./Forward";
+import { quoteMessage, slackTarget } from "./format";
 import { useStored } from "./stored";
 import { useReads } from "./reads";
 import {
@@ -104,7 +106,7 @@ function rows(data: Snapshot, pending: Outgoing[]) {
         messages.sort((a, b) => a.ts.localeCompare(b.ts));
         const last = messages[messages.length - 1];
 
-        const preview = displayNames(
+        const preview = previewText(
           (key === channel.id ? last : messages[0]).text || "Attachment",
           data.users,
         );
@@ -549,9 +551,15 @@ function useInbox() {
   };
 }
 const Context = createContext<ReturnType<typeof useInbox> | null>(null);
+function useLinearLinks() {
+  return useStored("t3.linear.openInIssues", () => true);
+}
 export function useSlackLinkSettings() {
+  const [linear, saveLinear] = useLinearLinks();
   const state = useContext(Context);
   return {
+    linear,
+    setLinear: (enabled: boolean) => saveLinear(() => enabled),
     connected: !!state?.snapshot,
     external: state?.externalThreads ?? false,
     setExternal: state?.setExternalThreads,
@@ -575,6 +583,7 @@ async function openSlackTarget(state: Inbox, ref: NonNullable<ReturnType<typeof 
 }
 export function SlackProvider({ children }: { children: ReactNode }) {
   const state = useInbox();
+  const [linear] = useLinearLinks();
   useEffect(() => {
     if (!state.snapshot || state.externalThreads) return;
     function open(event: Event) {
@@ -588,7 +597,12 @@ export function SlackProvider({ children }: { children: ReactNode }) {
     window.addEventListener("t3-slack-open-message", open);
     return () => window.removeEventListener("t3-slack-open-message", open);
   }, [state]);
-  return <Context.Provider value={state}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={state}>
+      <MessageLinkRouter classify={messageLinkKind} linear={linear} />
+      {children}
+    </Context.Provider>
+  );
 }
 function AddPeople({
   room,
@@ -927,7 +941,7 @@ function ReminderRow({
       read={isRead(row)}
       name={row?.threadRoot ? row.title : (room?.name ?? "Slack")}
       direct={!!room?.direct}
-      preview={error || displayNames(message?.text || "Open Slack message", snapshot?.users ?? {})}
+      preview={error || previewText(message?.text || "Open Slack message", snapshot?.users ?? {})}
       status={awake ? "Woke" : new Date(value.until).toLocaleString()}
       settle={awake && row ? () => settle(row) : undefined}
       disabled={busy || !room}
@@ -1248,7 +1262,7 @@ function SlackPane({ pane, code }: { pane: Pane; code: ReactNode[] }) {
                 time={new Date(time).toISOString()}
                 preview={
                   regular && !row.threadRoot
-                    ? displayNames(
+                    ? previewText(
                         (
                           mention ??
                           row.messages.findLast((m) => reads.unread(row.channel.id, m.ts))
@@ -1305,7 +1319,7 @@ function searchRows(
     const msg =
       row.messages.findLast(
         (m) =>
-          displayNames(m.text ?? "", snapshot.users)
+          previewText(m.text ?? "", snapshot.users)
             .toLowerCase()
             .includes(term) || snapshot.users[m.user ?? ""]?.toLowerCase().includes(term),
       ) ?? (names.has(roomId(row.channel.id)) ? row.messages[0] : undefined);
@@ -1394,7 +1408,7 @@ export function useSlackPalette(query: string): PaletteResult[] {
           id !== roomId(room.id) &&
             (hit.root !== hit.ts || inbox.all.some((r) => r.id === id && r.threadRoot)),
         ),
-        description: displayNames(hit.text, snapshot.users),
+        description: previewText(hit.text, snapshot.users),
         run: () => openHit(room, id, hit, api, refresh, select),
       };
     });
@@ -1489,7 +1503,7 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
                 (hit.root !== hit.ts ? roomTitle(room, true) : room.name)
               }
               direct={room.direct}
-              preview={displayNames(hit.text, snapshot.users)}
+              preview={previewText(hit.text, snapshot.users)}
               key={id}
               disabled={busy}
               open={() =>
@@ -1505,5 +1519,51 @@ export function SlackSearch({ query, clear }: { query: string; clear: () => void
         <Action label="Show more Slack conversations" onClick={() => setLimit(limit + 20)} />
       )}
     </section>
+  );
+}
+
+export function SlackForward({ text }: { text: string }) {
+  const [quote, setQuote] = useState("");
+  return (
+    <Picker
+      label="Forward to Slack"
+      open={!!quote}
+      onOpenChange={(open) => setQuote(open ? text : "")}
+    >
+      {quote && <QuotePicker quote={quote} close={() => setQuote("")} />}
+    </Picker>
+  );
+}
+function QuotePicker({ quote, close }: { quote: string; close: () => void }) {
+  const inbox = useContext(Context);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const snapshot = inbox?.snapshot;
+  if (!snapshot || !inbox) return <p>Connect Slack in the sidebar to forward messages.</p>;
+  async function send(channel: string, note: string) {
+    if (!inbox || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await inbox.api("chat.postMessage", quoteMessage(channel, note, quote));
+      inbox.refresh();
+      close();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn’t forward the message.");
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <strong>Forward to Slack</strong>
+      <blockquote
+        dir="auto"
+        className="my-2 max-h-32 overflow-auto border-l-2 border-border pl-3 text-base whitespace-pre-wrap wrap-anywhere"
+      >
+        {quote}
+      </blockquote>
+      {error && <p role="alert">{error}</p>}
+      <Forward directory={snapshot} rooms={snapshot.channels} busy={busy} send={send} />
+    </>
   );
 }
