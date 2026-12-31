@@ -108,3 +108,5 @@ export const LinearPreview: ComponentType<{
   url: string;
   children: (issue: { heading: string; status: string; assignee: string } | null) => ReactNode;
 }>;
+export function overlayOpen(): boolean;
+export function onOverlayClose(flush: () => void): () => void;

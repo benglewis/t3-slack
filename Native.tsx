@@ -1,4 +1,4 @@
-import { useState, useEffect, useEffectEvent } from "react";
+import { useState, useEffect, useEffectEvent, useLayoutEffect } from "react";
 import { useRouter, useLocation } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import {
@@ -187,6 +187,16 @@ export function Editor({
 }
 
 export function Picker({ label, open, onOpenChange, children }) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    openPickers++;
+    return () => {
+      openPickers--;
+      queueMicrotask(() => {
+        if (!overlayOpen()) for (const flush of listeners) flush();
+      });
+    };
+  }, [open]);
   const Icon = icons[label];
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -514,4 +524,21 @@ export function LinearPreview({ url, children }) {
         }
       : null,
   );
+}
+
+import { useCommandPaletteStore } from "../commandPaletteStore";
+let openPickers = 0;
+const listeners = new Set<() => void>();
+export function overlayOpen() {
+  return openPickers > 0 || useCommandPaletteStore.getState().open;
+}
+export function onOverlayClose(flush) {
+  listeners.add(flush);
+  const unsubscribe = useCommandPaletteStore.subscribe((next, previous) => {
+    if (previous.open && !next.open && !openPickers) flush();
+  });
+  return () => {
+    listeners.delete(flush);
+    unsubscribe();
+  };
 }

@@ -42,6 +42,7 @@ import {
   type PreviewSource,
   messageLines,
   messageButtons,
+  composerShortcodes,
   agentTasks,
   type Part,
 } from "./format";
@@ -1501,7 +1502,7 @@ function useSlackComposer(
     }
   }
 
-  function emoji(name: string, tone?: number) {
+  function emojiValue(name: string, tone?: number) {
     const [base, modifier] = name.split("::skin-tone-");
     if (modifier) tone = Number(modifier);
     let key = base;
@@ -1511,14 +1512,63 @@ function useSlackComposer(
       key = p.emoji[key]!.slice(6);
     }
     const url = p.emoji[key];
-    if (url?.startsWith("https://"))
-      return <img className="sl-emoji" src={url} loading="lazy" alt={":" + name + ":"} />;
+    if (url?.startsWith("https://")) return { url };
     const glyph = standard.get(key);
     if (glyph && tone && tone >= 2 && tone <= 6) {
       const [first, ...tail] = [...glyph];
       return first + String.fromCodePoint(0x1f3f9 + tone) + tail.join("");
     }
-    return glyph ?? ":" + name + ":";
+    return glyph;
+  }
+  function emoji(name: string, tone?: number) {
+    const value = emojiValue(name, tone);
+    return typeof value === "object" ? (
+      <img className="sl-emoji" src={value.url} loading="lazy" alt={":" + name + ":"} />
+    ) : (
+      (value ?? ":" + name + ":")
+    );
+  }
+  const previews = useMemo(
+    () =>
+      composerShortcodes(draft).flatMap(({ name, start, label }) => {
+        const value = emojiValue(name);
+        if (!value) return [];
+        return [
+          {
+            start,
+            label,
+            replace: true,
+            key: JSON.stringify([start, label, value]),
+            render: () => {
+              const node = document.createElement("span");
+              node.className = "sl-composer-emoji";
+              node.title = label;
+              node.contentEditable = "false";
+              if (typeof value === "string") node.textContent = value;
+              else {
+                const img = document.createElement("img");
+                img.className = "sl-emoji";
+                img.alt = label;
+                img.src = value.url;
+                node.append(img);
+              }
+              return node;
+            },
+          },
+        ];
+      }),
+    [draft, p.emoji],
+  );
+  function decorations() {
+    return [
+      ...previews,
+      ...bound.current.map(({ id, label, start }) => ({
+        start,
+        label,
+        key: JSON.stringify([id, label, p.avatars?.[id]]),
+        render: () => mentionAvatar(label.slice(1), p.avatars?.[id]),
+      })),
+    ];
   }
 
   const [completion, complete] = useState<ReturnType<typeof mentionAt>>(null);
@@ -1574,6 +1624,7 @@ function useSlackComposer(
       </Picker>
     );
   }
+  const menuScroll = useRef<HTMLDivElement>(null);
   function menu(m?: SlackMessage) {
     const people = picker === "mention";
     const term = query.trim().toLowerCase().replace(/^:|:$/g, "");
@@ -1600,18 +1651,22 @@ function useSlackComposer(
           placeholder={people ? "Find a person" : "Find emoji"}
           value={query}
           onChange={(e) => {
+            if (menuScroll.current) menuScroll.current.scrollTop = 0;
             setLimit(120);
             setQuery(e.target.value);
           }}
         />
         <div
-          key={term}
+          ref={menuScroll}
           className="sl-menu-scroll"
           onScroll={(e) => {
             const el = e.currentTarget;
             if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) setLimit((n) => n + 120);
           }}
         >
+          {groups.every((g) => !g.ids.length) && (
+            <div role="status">{people ? "No people found" : "No emoji found"}</div>
+          )}
           {groups.map(
             (g) =>
               g.ids.length > 0 && (
@@ -1786,12 +1841,7 @@ function useSlackComposer(
           {before}
           <Editor
             hasFiles={allowEmpty}
-            avatars={bound.current.map(({ id, label, start }) => ({
-              start,
-              label,
-              key: JSON.stringify([id, label, p.avatars?.[id]]),
-              render: () => mentionAvatar(label.slice(1), p.avatars?.[id]),
-            }))}
+            avatars={decorations()}
             editorRef={input}
             disabled={busy}
             value={draft}

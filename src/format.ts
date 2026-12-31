@@ -467,3 +467,12 @@ export function ticketPreview(source: PreviewSource) {
     fields: [...details],
   };
 }
+
+export function composerShortcodes(text: string) {
+  const matches = text.matchAll(
+    /```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|https?:\/\/\S+|:([\w+-]+(?:::skin-tone-[2-6])?):/g,
+  );
+  return Array.from(matches).flatMap((m) =>
+    m[1] ? [{ start: m.index, label: m[0], name: m[1] }] : [],
+  );
+}

@@ -5,6 +5,7 @@ import {
   quoteMessage,
   messageButtons,
   agentTasks,
+  composerShortcodes,
   messageLines,
   richText,
   linkLabel,
@@ -273,4 +274,15 @@ test("Slack agent task and plan status updates", () => {
       { title: "Reading", status: "complete", details: "Done" },
     ],
   );
+});
+
+test("composer emoji ranges keep adjacent aliases and skin tones outside code and URLs", () => {
+  const text =
+    "שלום :wave::skin-tone-3::custom-name: `:abc:` https://example.com/:wave: :unfinished";
+  const found = composerShortcodes(text);
+  assert.deepEqual(
+    found.map((m) => m.name),
+    ["wave::skin-tone-3", "custom-name"],
+  );
+  for (const m of found) assert.equal(text.slice(m.start, m.start + m.label.length), m.label);
 });

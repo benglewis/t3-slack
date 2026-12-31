@@ -252,7 +252,7 @@ if (!code.includes("slackAvatars?")) {
   insert(
     "export interface ComposerPromptEditorProps {",
     `export interface ComposerPromptEditorProps {
- slackAvatars?: readonly { start:number; label:string; key:string; render:()=>HTMLElement }[];`,
+ slackAvatars?: readonly { replace?:boolean; start:number; label:string; key:string; render:()=>HTMLElement }[];`,
   );
   insert(
     "  const readSnapshot = () => {",
@@ -269,8 +269,9 @@ if (!code.includes("slackAvatars?")) {
           if (!map.value.startsWith(avatar.label, offset)) continue;
           const from = flatToPm(map, markdownToFlat(map, offset));
           const to = flatToPm(map, markdownToFlat(map, offset + avatar.label.length));
+          if (avatar.replace && state.selection.from > from && state.selection.from < to) continue;
           decorations.push(Decoration.widget(from, avatar.render, {key:avatar.key,side:-1,ignoreSelection:true}));
-          decorations.push(Decoration.inline(from,to,{class:"sl-bound-mention"}));
+          decorations.push(Decoration.inline(from,to,avatar.replace ? {class:"sl-emoji-source"} : {class:"sl-bound-mention"}));
         }
         return DecorationSet.create(state.doc, decorations);
       }

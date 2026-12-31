@@ -10,7 +10,7 @@ import {
   type ConversationHit,
 } from "./mentions";
 import { messageLinkKind, resolveFile } from "./inbox";
-import { MessageLinkRouter, RateNotice } from "./SlackNative";
+import { MessageLinkRouter, RateNotice, overlayOpen, onOverlayClose } from "./SlackNative";
 import { restore, request, forget, pair, type Session } from "./session";
 import {
   createContext,
@@ -222,7 +222,7 @@ function useOutbox(
       owner === account && snapshot
         ? items.filter((item) => !syncedSend(item, snapshot.channels))
         : [],
-    [account, owner, items, snapshot],
+    [account, owner, items, snapshot?.channels],
   );
   if (owner !== account) setOwner(account);
   if (pending.length !== items.length) setItems(pending);
@@ -282,6 +282,38 @@ function useOutbox(
 }
 
 type PickSession = (prompt: string, leave: () => void) => void;
+function mergeSnapshot(previous: Snapshot | null, next: Snapshot & { delta?: boolean }): Snapshot {
+  if (!previous || !next.delta) return next;
+  const changes = new Map<string, Channel>(next.channels.map((c: Channel) => [c.id, c]));
+  const channels = changes.size
+    ? previous.channels.map((c) => changes.get(c.id) ?? c)
+    : previous.channels;
+  if (
+    !next.users &&
+    channels === previous.channels &&
+    previous.socketMode === next.socketMode &&
+    previous.loading === next.loading &&
+    JSON.stringify(previous.progress) === JSON.stringify(next.progress) &&
+    JSON.stringify(previous.errors) === JSON.stringify(next.errors)
+  )
+    return previous;
+  return {
+    ...previous,
+    ...(next.users
+      ? {
+          users: { ...previous.users, ...next.users },
+          avatars: { ...previous.avatars, ...next.avatars },
+          profiles: { ...previous.profiles, ...next.profiles },
+        }
+      : {}),
+    channels,
+    progress: next.progress,
+    socketMode: next.socketMode,
+    loading: next.loading,
+    errors: next.errors,
+  };
+}
+
 function useInbox(pickSession: PickSession) {
   const [token, setToken] = useState<Session | null>(null);
   const [connecting, setConnecting] = useState(true);
@@ -316,12 +348,13 @@ function useInbox(pickSession: PickSession) {
   const reads = useReads(snapshot, api);
   const all = useMemo(
     () => (snapshot ? rows(snapshot, outbox.pending) : []),
-    [snapshot, outbox.pending],
+    [snapshot?.channels, snapshot?.users, outbox.pending],
   );
   const activeId =
     (selected && match?.ts
       ? findMessageRow(all, selected.split(":")[0], match.ts)?.id
       : undefined) ?? selected;
+  const hasSnapshot = useEffectEvent(() => !!snapshot);
   const focus = useEffectEvent(() => (document.hidden ? "" : activeId));
   const wake = useRef<() => void>(() => {});
   useEffect(() => {
@@ -332,6 +365,20 @@ function useInbox(pickSession: PickSession) {
     let active = true,
       timer: ReturnType<typeof setTimeout>;
     let since: number | undefined;
+    let latest: Snapshot | null = null;
+    let initialSync = !hasSnapshot();
+    let failure = "";
+    let buffered = false;
+    function publish() {
+      if (!active) return;
+      buffered = overlayOpen();
+      if (buffered) return;
+      if (latest) setData(latest);
+      setError(failure);
+    }
+    const unsubscribe = onOverlayClose(() => {
+      if (buffered) publish();
+    });
     let polling = false,
       again = false;
     function resume() {
@@ -349,41 +396,20 @@ function useInbox(pickSession: PickSession) {
         if (active) {
           interval = document.hidden ? 12000 : visible ? 1200 : next.loading ? 2000 : 4000;
           since = next.revision;
-          setData((previous) => {
-            if (!previous || !next.delta) return next;
-            const changes = new Map<string, Channel>(next.channels.map((c: Channel) => [c.id, c]));
-            const channels = changes.size
-              ? previous.channels.map((c) => changes.get(c.id) ?? c)
-              : previous.channels;
-            if (
-              !next.users &&
-              channels === previous.channels &&
-              previous.socketMode === next.socketMode &&
-              previous.loading === next.loading &&
-              JSON.stringify(previous.progress) === JSON.stringify(next.progress) &&
-              JSON.stringify(previous.errors) === JSON.stringify(next.errors)
-            )
-              return previous;
-            return {
-              ...previous,
-              ...(next.users
-                ? {
-                    users: { ...previous.users, ...next.users },
-                    avatars: { ...previous.avatars, ...next.avatars },
-                    profiles: { ...previous.profiles, ...next.profiles },
-                  }
-                : {}),
-              channels,
-              progress: next.progress,
-              socketMode: next.socketMode,
-              loading: next.loading,
-              errors: next.errors,
-            };
-          });
-          setError("");
+          if (!next.loading) initialSync = false;
+          if (!initialSync && next.progress?.phase !== "unread" && !next.progress?.retryAt) {
+            next.loading = false;
+            next.progress = undefined;
+          }
+          failure = "";
+          latest = mergeSnapshot(latest, next);
+          publish();
         }
       } catch (e) {
-        if (active) setError(String(e));
+        if (active) {
+          failure = String(e);
+          publish();
+        }
       }
       polling = false;
       if (active) timer = setTimeout(poll, again ? 0 : interval);
@@ -393,6 +419,7 @@ function useInbox(pickSession: PickSession) {
     document.addEventListener("visibilitychange", resume);
     void poll();
     return () => {
+      unsubscribe();
       wake.current = () => {};
       document.removeEventListener("visibilitychange", resume);
       active = false;
