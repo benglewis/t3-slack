@@ -18,6 +18,7 @@ import {
 import { useState, useRef, type ReactNode } from "react";
 import data from "emoji-datasource/emoji.json";
 import {
+  forwardMessage,
   formatParagraphs,
   paragraphStyles,
   slackTarget,
@@ -56,7 +57,7 @@ export interface SlackMessage {
   }[];
   files?: { id?: string; mimetype?: string; name?: string; permalink?: string }[];
 }
-import { recentEmoji } from "./inbox";
+import { recentEmoji, withReaction } from "./inbox";
 interface Props {
   header: (
     author: (id: string, name: string, size: number, open?: () => void) => ReactNode,
@@ -298,10 +299,16 @@ export default function Messages(p: Props) {
     JSON.parse(localStorage.getItem(recentKey) ?? "[]"),
   );
   const [limit, setLimit] = useState(120);
+  const recentRef = useRef(recent);
   function remember(name: string) {
-    const next = recentEmoji(recent, name);
+    const next = recentEmoji(recentRef.current, name);
+    recentRef.current = next;
     setRecent(next);
-    localStorage.setItem(recentKey, JSON.stringify(next));
+    try {
+      localStorage.setItem(recentKey, JSON.stringify(next));
+    } catch {
+      setError("Couldn’t save recent emoji on this device.");
+    }
   }
 
   function emoji(name: string, tone?: number) {
@@ -595,12 +602,63 @@ export default function Messages(p: Props) {
       reset();
     }, !!edit || !!time);
   }
-  function react(m: SlackMessage, name: string) {
-    const mine = m.reactions?.find((r) => r.name === name)?.users?.includes(p.viewer);
-    void run(async () => {
-      await call(mine ? "reactions.remove" : "reactions.add", { channel, timestamp: m.ts, name });
-      if (!mine) remember(name);
+  type Change = { ts: string; name: string; add: boolean; confirmed: boolean };
+  const [changes, setChanges] = useState<Change[]>([]);
+  const inFlight = useRef(new Set<string>());
+  const timelineMessages = useMemo(() => {
+    if (!changes.length) return p.messages;
+    const rows = new Map(p.messages.map((m) => [m.ts, m]));
+    for (const { ts, name, add } of changes) {
+      const m = rows.get(ts);
+      if (m) rows.set(ts, { ...m, reactions: withReaction(m.reactions, p.viewer, name, add) });
+    }
+    return [...rows.values()];
+  }, [p.messages, p.viewer, changes]);
+  useEffect(() => {
+    if (!changes.some((c) => c.confirmed)) return;
+    const remaining = changes.filter((c) => {
+      if (!c.confirmed) return true;
+      const m = p.messages.find((m) => m.ts === c.ts);
+      return (
+        m && !!m.reactions?.find((r) => r.name === c.name)?.users?.includes(p.viewer) !== c.add
+      );
     });
+    if (remaining.length !== changes.length) {
+      setChanges(remaining);
+      return;
+    }
+  }, [p.messages, p.viewer, changes]);
+  useEffect(() => {
+    if (!changes.some((c) => c.confirmed)) return;
+    const timeout = window.setTimeout(
+      () => setChanges((old) => old.filter((c) => !c.confirmed)),
+      30000,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [changes]);
+  async function react(m: SlackMessage, name: string) {
+    const key = m.ts + ":" + name;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    const add = !m.reactions?.find((r) => r.name === name)?.users?.includes(p.viewer);
+    const change = { ts: m.ts, name, add, confirmed: false };
+    const other = (c: Change) => c.ts !== m.ts || c.name !== name;
+    const previous = changes.find((c) => !other(c));
+    setChanges((old) => [...old.filter(other), change]);
+    setPicker("");
+    setQuery("");
+    setError("");
+    try {
+      await call(add ? "reactions.add" : "reactions.remove", { channel, timestamp: m.ts, name });
+      if (add) remember(name);
+      setChanges((old) => old.map((c) => (c === change ? { ...c, confirmed: true } : c)));
+    } catch (error) {
+      setChanges((old) => (previous ? [...old.filter(other), previous] : old.filter(other)));
+      setError(error instanceof Error ? error.message : "Couldn’t update reaction");
+    } finally {
+      inFlight.current.delete(key);
+      p.refresh();
+    }
   }
   const [completion, complete] = useState<ReturnType<typeof mentionAt>>(null);
   const [active, highlight] = useState(0);
@@ -662,11 +720,7 @@ export default function Messages(p: Props) {
                     channel,
                     message_ts: m.ts,
                   });
-                  if (!permalink) throw Error("Missing Slack permalink");
-                  await call("chat.postMessage", {
-                    channel: destination,
-                    text: note ? note + "\n" + permalink : permalink,
-                  });
+                  await call("chat.postMessage", forwardMessage(destination, note, permalink));
                 })
               }
             />
@@ -927,10 +981,10 @@ export default function Messages(p: Props) {
           messages={
             p.pending.length
               ? [
-                  ...p.messages,
+                  ...timelineMessages,
                   ...p.pending.map((item) => ({ ...item, user: p.viewer, ts: item.client_msg_id })),
                 ]
-              : p.messages
+              : timelineMessages
           }
           unread={(ts) => !p.pending.some((item) => item.client_msg_id === ts) && p.unread(ts)}
           renderRow={(m) => {
@@ -1018,7 +1072,9 @@ export default function Messages(p: Props) {
                     {m.reactions?.map((r) => (
                       <button
                         key={r.name}
-                        disabled={busy}
+                        disabled={changes.some(
+                          (c) => !c.confirmed && c.ts === m.ts && c.name === r.name,
+                        )}
                         aria-label={r.name + " · " + r.count}
                         title={(r.users ?? []).map((id) => p.users[id] ?? id).join(", ") || r.name}
                         aria-pressed={r.users?.includes(p.viewer) ?? false}

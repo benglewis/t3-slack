@@ -238,3 +238,33 @@ test("a file share replaces its optimistic preview by Slack file id", () => {
     ]),
   );
 });
+
+import { withReaction } from "./src/inbox.ts";
+test("optimistic reactions preserve other users, handle partial counts and reconcile once", () => {
+  const original = [{ name: "wave", count: 5, users: ["U2"] }];
+  const added = withReaction(original, "U1", "wave", true);
+  assert.deepEqual(added, [{ name: "wave", count: 6, users: ["U2", "U1"] }]);
+  assert.equal(withReaction(added, "U1", "wave", true), added);
+  assert.deepEqual(withReaction(added, "U1", "wave", false), original);
+  const custom = withReaction(original, "U1", "custom", true);
+  assert.deepEqual(withReaction(custom, "U1", "custom", false), original);
+  assert.equal(original.length, 1);
+});
+
+import { paletteRank } from "./src/inbox.ts";
+test("palette prioritizes people, group DMs and channels before discussions", () => {
+  const dm = { direct: true, user: "U1" },
+    group = { direct: true },
+    channel = { direct: false };
+  assert.deepEqual(
+    [
+      paletteRank(dm, false),
+      paletteRank(group, false),
+      paletteRank(channel, false),
+      paletteRank(dm, true),
+      paletteRank(group, true),
+      paletteRank(channel, true),
+    ],
+    [0, 1, 2, 3, 3, 3],
+  );
+});

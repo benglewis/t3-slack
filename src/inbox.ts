@@ -114,6 +114,11 @@ export function recentEmoji(previous: string[], name: string) {
 }
 
 export type Destination = { id: string; name: string; direct: boolean };
+export function paletteRank(room: { direct: boolean; user?: string }, thread: boolean) {
+  if (thread) return 3;
+  if (!room.direct) return 2;
+  return room.user ? 0 : 1;
+}
 export function destinations(rooms: Destination[], query: string) {
   const input = query.trim().toLowerCase();
   const terms = input.replace(/^[@#]/, "").trim().split(/\s+/);
@@ -169,4 +174,28 @@ export function syncedSend(
           (!!send.fileId && m.files?.some((f) => f.id === send.fileId)),
       ) ?? false
   );
+}
+
+type Reaction = { name: string; count: number; users?: string[] };
+export function withReaction(
+  reactions: Reaction[] = [],
+  viewer: string,
+  name: string,
+  add: boolean,
+) {
+  const current = reactions.find((r) => r.name === name);
+  if (!!current?.users?.includes(viewer) === add) return reactions;
+  if (!current) return [...reactions, { name, count: 1, users: [viewer] }];
+  const users = current.users ?? [];
+  return reactions
+    .map((r) =>
+      r !== current
+        ? r
+        : {
+            ...r,
+            count: r.count + (add ? 1 : -1),
+            users: add ? [...users, viewer] : users.filter((id) => id !== viewer),
+          },
+    )
+    .filter((r) => r.count > 0);
 }

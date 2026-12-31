@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { messageButtons, messageLines, richText, linkLabel, markdown } from "./src/format.ts";
+import {
+  forwardMessage,
+  messageButtons,
+  messageLines,
+  richText,
+  linkLabel,
+  markdown,
+} from "./src/format.ts";
 
 test("Markdown preserves nested styles, Slack mentions and emoji without parsing code", () => {
   const [block] = richText("**_Hey_** <@U123> :custom: `<@U123>`");
@@ -109,4 +116,17 @@ test("Slack buttons only navigate directly for web links without confirmations",
     [undefined, button.url, undefined, undefined],
   );
   assert.equal(items[1].label, "Open finding");
+});
+
+test("forward requests a Slack preview for the original reply with or without a note", () => {
+  const url =
+    "https://example.slack.com/archives/C1/p1700000001000002?thread_ts=1700000000.000001&cid=C1";
+  for (const note of ["", "  ", "For review"])
+    assert.deepEqual(forwardMessage("D2", note, url), {
+      channel: "D2",
+      text: note.trim() ? note + "\n" + url : url,
+      unfurl_links: true,
+      unfurl_media: true,
+    });
+  assert.throws(() => forwardMessage("D2", "note"), /Missing Slack permalink/);
 });

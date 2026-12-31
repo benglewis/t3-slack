@@ -203,6 +203,16 @@ export function markdown(p: Part): string {
   return value;
 }
 
+export function forwardMessage(channel: string, note: string, permalink?: string) {
+  if (!permalink) throw Error("Missing Slack permalink");
+  return {
+    channel,
+    text: [note.trim(), permalink].filter(Boolean).join("\n"),
+    unfurl_links: true,
+    unfurl_media: true,
+  };
+}
+
 export function slackTarget(url: string) {
   const match =
     /^https:\/\/[\w-]+\.slack\.com\/archives\/([CDG][A-Z0-9]+)\/p(\d{10})(\d{6})(?:[?#].*)?$/i.exec(

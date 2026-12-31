@@ -32,6 +32,7 @@ import {
   groupPosts,
   roomTimeline,
   destinations,
+  paletteRank,
   interleave,
   filters,
   inPane,
@@ -1348,7 +1349,11 @@ export function useSlackPalette(query: string): PaletteResult[] {
   );
   if (!inbox || !snapshot || !matches) return [];
   const { api, select, refresh } = inbox;
+  function rank([id, hit]: [string, Hit]) {
+    return paletteRank(matches!.channels.get(hit.channel)!, id !== roomId(hit.channel));
+  }
   const results: PaletteResult[] = Array.from(matches.hits)
+    .sort((a, b) => rank(a) - rank(b))
     .slice(0, 40 + (current?.hits.length ?? 0))
     .map(([id, hit]) => {
       const room = matches.channels.get(hit.channel)!;
