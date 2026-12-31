@@ -502,11 +502,19 @@
   width: 2.5rem;
   height: 2.5rem;
   color: white;
-  background: rgb(255 255 255 / 15%);
+  background: #242424;
+  border: 1px solid #aaa;
   border-radius: 50%;
 }
+.sl-image-viewer button svg {
+  width: 1.375rem;
+  height: 1.375rem;
+  color: white;
+  stroke-width: 2.5;
+  opacity: 1;
+}
 .sl-image-viewer button:hover {
-  background: rgb(255 255 255 / 28%);
+  background: #464646;
 }
 .sl-paragraphs {
   display: grid;
